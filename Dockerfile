@@ -2,7 +2,7 @@
 
 # The build stage runs on the build host and cross-compiles for the target
 # architecture, so an arm64 image is not built under emulation.
-FROM --platform=$BUILDPLATFORM rust:1.100.0-slim-trixie@sha256:3b199fd6db7d709274df56565b8f4003f9e30d7bfcff9d53148c86053b7855e2 AS build
+FROM --platform=$BUILDPLATFORM rust:1.100.0-slim-trixie@sha256:24516ae4487ab804e3db145c93f7240e58e225587ab9b7c62ea31a218727bf67 AS build
 ARG BUILDARCH
 ARG TARGETARCH
 WORKDIR /src
