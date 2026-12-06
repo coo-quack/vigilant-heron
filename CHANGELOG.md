@@ -1,5 +1,21 @@
 # Changelog
 
+## v0.5.4 (2026-12-06)
+
+- Changed: HTTPS calls to the decision backend use the aws-lc-rs crypto provider of
+  rustls instead of ring, which rustls 0.23.48 deprecates (#209). The TLS handshake
+  now offers the hybrid post-quantum key exchange group X25519MLKEM768 first, ahead
+  of P-384, X25519 and P-256, so the ClientHello carries a larger key share.
+  Certificate verification, the protocol versions and the cipher suites are
+  unchanged. The release binaries grow by about 1.9 MB (x86_64) and 1.5 MB (aarch64)
+  and still need glibc 2.39.
+- Changed: the release binaries and the image use http 1.6.0 (#208) and rustls
+  0.23.48 (#203, #204), and are built with Rust 1.100.1 (#197, #198, #202).
+- Tests: rstest 0.29.1 (#200).
+- CI: the e2e nginx image digest (#196), pnpm 12.26.0 (#201, #207), Node 26.14.0
+  (#206), actions/setup-node 7.2.0 (#205) and the lock file maintenance (#199) get
+  updates.
+
 ## v0.5.3 (2026-11-26)
 
 No change in this release is meant to change what the router does.
