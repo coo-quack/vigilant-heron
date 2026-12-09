@@ -1,5 +1,20 @@
 # Changelog
 
+## v0.5.5 (2026-12-10)
+
+This release only updates dependencies. The router's own code is unchanged.
+
+- Security: the release binaries and the image use serde_json 1.0.157 (#214), which
+  fixes RUSTSEC-2026-0649 and RUSTSEC-2026-0650. Both advisories need serde_json's
+  `raw_value` feature, which the router does not enable, so the router itself was
+  not exposed.
+- Changed: the release binaries and the image use hyper 1.13.1 (#215), whose HTTP/1
+  fixes cover the write order of `100 Continue` and an upgrade that the response
+  rejects, and memchr 2.8.4, pin-project-lite 0.2.19 and signal-hook-registry 1.4.9
+  from the lock file maintenance (#213).
+- CI: pnpm 12.28.0 (#216) and the rest of the lock file maintenance (#213) get
+  updates.
+
 ## v0.5.4 (2026-12-06)
 
 - Changed: HTTPS calls to the decision backend use the aws-lc-rs crypto provider of
