@@ -1,13 +1,14 @@
 # Changelog
 
-## v0.5.6 (2026-12-11)
+## v0.5.6 (2026-12-12)
 
 This release only updates dependencies. The router's own code is unchanged.
 
 - Changed: the release binaries and the image use hyper-util 0.1.22 (#221) and
   serde 1.0.230 (#220). hyper-util 0.1.22 brings in the sync_wrapper crate (1.0.3),
   which is new to the build.
-- CI: the nginx image of the end-to-end tests moves to a newer digest (#223).
+- CI: the e2e nginx image digest (#223), pnpm 12.29.0 (#224) and Node 26.15.0 (#222)
+  get updates.
 
 ## v0.5.5 (2026-12-10)
 
