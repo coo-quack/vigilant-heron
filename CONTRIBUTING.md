@@ -169,7 +169,9 @@ main
 
 ## Release Checklist
 
-When bumping a version, open a PR from `develop` → `main` with:
+When bumping a version, land the items below on `develop` with a preparation PR
+(`chore/release-vX.Y.Z` → `develop`, titled `chore: release vX.Y.Z`), then open
+the release PR from `develop` → `main`, which carries them to `main`:
 
 1. Update `version` in `Cargo.toml`
 2. Add a `## vX.Y.Z (YYYY-MM-DD)` section to `CHANGELOG.md`
