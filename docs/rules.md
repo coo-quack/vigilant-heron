@@ -167,16 +167,19 @@ include `$rule_id`. The reasons for these decisions are `access_denied`, `rule`
 
 ## WordPress rules
 
-`examples/rules.d/wordpress.conf` has four skip rules for a WordPress site. They
-spare the decision model the requests that WordPress sends all the time and that a
-verdict hardly changes. Each rule skips only the request shapes it names, and a
-skipped request is forwarded without a call to the decision backend.
+`examples/rules.d/` has two optional rule files for a WordPress site.
+`wordpress.conf` holds skip rules, which spare the decision model the requests that
+WordPress sends all the time and that a verdict hardly changes.
+`wordpress-block.conf` holds block rules, which refuse requests that scanners send to
+every WordPress site and that WordPress itself never sends. Each file works without
+the other.
 
-To use the file, copy it to `rules.d/` next to your configuration, and include it
-from the top level:
+To use a file, copy it to `rules.d/` next to your configuration, and include it from
+the top level:
 
 ```nginx
 include rules.d/wordpress.conf;
+include rules.d/wordpress-block.conf;
 ```
 
 The rules have no `site` line, so they apply to every site in the configuration.
@@ -190,7 +193,11 @@ rule wp-robots {
 }
 ```
 
-The four rules:
+### WordPress skip rules
+
+Each rule of `wordpress.conf` skips only the request shapes it names, and a skipped
+request is forwarded without a call to the decision backend. In the shapes below,
+`<number>` stands for 1 to 20 digits.
 
 - **`wp-public-pages`**: skips `GET` and `HEAD` of `/` when the query holds only
   WordPress's numeric parameters (`p`, `page_id`, `paged`, `cat`, `m` and
@@ -201,6 +208,11 @@ The four rules:
   blocked by a built-in rule, such as `<script>`. Other markup matches no built-in
   rule and does not match the skip, so it goes to the model. The trade: a front-page
   view of these shapes gets no model verdict.
+- **`wp-post-preview`**: skips `GET` and `HEAD` of `/` when the query is
+  `p=<number>&preview=true`, the preview link of a draft as the editor builds it.
+  WordPress shows a draft only to a logged-in user who may edit it. Another parameter,
+  the two parameters in the other order, or the preview of a page (`page_id`) sends the
+  request to the model. The trade: a preview of this shape gets no model verdict.
 - **`wp-login-page`**: skips `GET` and `HEAD` of `/wp-login.php` with any query. The
   model does not see that query, because a skipped request makes no backend call. A
   `POST`, which carries the password, still goes to the model. The trade: a query on
@@ -213,17 +225,74 @@ The four rules:
   and a `ver` of 1 to 40 characters. Another parameter, a quote or a newline sends the
   request to the model. The trade: a loader request made of handle names is not seen
   by the model.
+- **`wp-admin-screens`**: skips `GET` and `HEAD` of four admin screens with no query:
+  `/wp-admin/` (the dashboard, with or without the last slash), `/wp-admin/edit.php`
+  (the post list), `/wp-admin/post-new.php` and `/wp-admin/media-new.php`. WordPress
+  redirects them to the login page when the visitor is not logged in. Any query,
+  another screen or a `POST` sends the request to the model. The trade: these views get
+  no model verdict.
+- **`wp-admin-post-edit`**: skips `GET` and `HEAD` of `/wp-admin/post.php` when the
+  query is `post=<number>&action=edit`, with an optional `message` of 1 to 3 digits that
+  a save adds. Another action, such as `trash`, or another parameter sends the request
+  to the model. The trade: a view of the edit screen gets no model verdict.
+- **`wp-admin-oembed-cache`**: skips `GET` and `HEAD` of `/wp-admin/admin-ajax.php`
+  when the query is `action=oembed-cache&post=<number>`, which the classic edit screen
+  sends after a save. WordPress runs the action only for a logged-in user. Every other
+  admin-ajax action goes to the model. The trade: this request gets no model verdict.
 - **`wp-robots`**: skips `GET` and `HEAD` of `/robots.txt` with no query. A query
   sends the request to the model. The trade is small, because the file is plain text.
 
 A skip rule looks only at the method, the path and the query. A skip rule's path
 must match in every reading, so `/robots.txt%3Bx` and `/wp-login.php;x` go to the
-model. Headers, cookies and the body of a skipped request are not seen by the model,
-because a skipped request makes no backend call. Built-in block rules that look at
-headers still run before the skip, so a request with the `sqlmap` user agent is
-blocked even on `/robots.txt`.
+model. The query is decoded before it is matched, so an encoded `&` or `=` counts as a
+separator: `p=12%26preview%3Dtrue` matches `wp-post-preview`. PHP splits the query
+before it decodes it, and WordPress reads that value as the number 12.
+
+Headers, cookies and the body of a skipped request are not seen by the model, because a
+skipped request makes no backend call. Built-in block rules that look at headers still
+run before the skip, so a request with the `sqlmap` user agent is blocked even on
+`/robots.txt`.
 
 Block rules still run before these skips. A request that a built-in rule or one of
 your own block rules matches is blocked, even when a skip rule also matches. For
 example, `GET /wp-login.php?redirect_to=javascript:alert(1)` is blocked by
 `vh-xss-002`.
+
+### WordPress block rules
+
+Each rule of `wordpress-block.conf` refuses the request with the site's `action`
+before the decision backend is called, and no skip rule lets the request through. A
+block rule can refuse a real visitor, so read the trade of each rule, and run the file
+on a site in [shadow mode](/rollout) first. The access log then records `would_have`
+as `block` for each request the rules would have refused.
+
+- **`wp-file-probes`**: blocks a request, with any method and any query, for
+  `/wp-settings.php`, `/wp-load.php` or `/wp-blog-header.php`, for the folder indexes
+  `/wp-content/`, `/wp-content/plugins/` and `/wp-content/themes/` (with or without
+  `index.php`), for `/wp-includes/blocks/`, and for a PHP file directly in
+  `/wp-includes/`, such as `version.php`. No page links to them, and WordPress never
+  asks for them over HTTP. A file below a plugin or theme folder, or in a folder below
+  `/wp-includes/`, is not matched and goes to the model. `wp-mail.php`,
+  `wp-activate.php` and `wp-signup.php` are left out, because post by email and
+  multisite use them. The path is matched with its letter case, so on a server that
+  ignores the case of file names, write `path ~*` in your copy. The trade: a multisite
+  network made before WordPress 3.5 serves its uploads through
+  `/wp-includes/ms-files.php`, and the rule blocks them when the server in front
+  rewrites to that file before the router sees the request.
+- **`wp-nonnumeric-id`**: blocks `GET`, `HEAD` and `POST` of `/` and `/index.php` when
+  one of `p`, `page_id`, `paged`, `attachment_id`, `m`, `year`, `monthnum`, `day` and
+  `w` in the query string has a value with a character that is not a digit. WordPress
+  reads these parameters as numbers, and never builds a link with anything else in one.
+  An empty value does not match. `cat` and `author` are left out, because WordPress
+  accepts a list or a negative number in them. The rule does not read a form body, and
+  it matches only the exact spelling of a name: PHP also reads `%20p` and `page.id` as
+  `p` and `page_id`, and an encoded `&` ends the value, so `p=1%26x` is not matched.
+  Those requests go to the model. The trade: a reader who follows a link with a stray
+  character after the number, such as `?p=123)`, is blocked. So is a site whose theme
+  or plugin uses one of the names for its own values, such as `?p=about`. WordPress
+  reserves the names, but when yours uses one, remove it from the pattern in your copy.
+
+A block rule's path matches when any [path reading](/how-it-works#path-readings)
+matches, so `/wp-settings.php;x` and `/wp-content%2Fplugins%2F` are blocked too. The
+paths are those of a WordPress installed at the root of the site. For a WordPress in a
+folder, put the folder at the start of each path pattern in your copy.
