@@ -146,7 +146,7 @@ rule skip-product-page {
 
 The `site` line limits the rule to `example.com`. A rule without a `site` line applies to every site, so add one unless you mean that.
 
-For a WordPress site, start from [`examples/rules.d/wordpress.conf`](https://github.com/coo-quack/vigilant-heron/blob/develop/examples/rules.d/wordpress.conf), whose [four rules](/rules#wordpress-rules) apply to every site until you add a `site` line to each. Copy the file, narrow each rule to the request shapes your site sends, and test each one as below.
+For a WordPress site, start from [`examples/rules.d/wordpress.conf`](https://github.com/coo-quack/vigilant-heron/blob/develop/examples/rules.d/wordpress.conf), whose [skip rules](/rules#wordpress-skip-rules) apply to every site until you add a `site` line to each. Copy the file, narrow each rule to the request shapes your site sends, and test each one as below.
 
 Put the rule in a file under `rules.d/`, include that file, and check the configuration with `vigilant-heron -t`. It reports the file and line of any error. See [Rules](/rules#write-your-own-rule).
 
