@@ -7,17 +7,18 @@ nothing until a configuration includes them.
 
 - Added: `examples/rules.d/wordpress-block.conf`, two optional block rules for
   WordPress sites (#234). `wp-file-probes` refuses direct requests for WordPress's
-  internal PHP files and folder indexes, and `wp-nonnumeric-id` refuses a non-numeric
-  value in a numeric query parameter such as `p` or `paged`. A block rule can refuse a
-  real visitor, so run the file in shadow mode first. The trade of each rule is in the
-  file and in the [rules guide](docs/rules.md).
+  internal PHP files and folder indexes. `wp-nonnumeric-id` refuses requests for `/` and
+  `/index.php` with a non-numeric value in a numeric query parameter such as `p` or
+  `paged`. A block rule can refuse a real visitor, so run the file in shadow mode first.
+  [WordPress block rules](/rules#wordpress-block-rules) describes the trade of each.
 - Added: four skip rules in `examples/rules.d/wordpress.conf` (#234): `wp-post-preview`,
   `wp-admin-screens`, `wp-admin-post-edit` and `wp-admin-oembed-cache`. A copy of the
   file made from an earlier release does not have them; copy the file again to use them.
-- Changed: the release binaries and the image use rustls 0.23.49 (#230). In the TLS 1.3
-  handshake with an HTTPS decision backend, the router now sends a P-384 key share
-  next to the X25519MLKEM768 one, where it sent X25519 before. A backend that supports
-  only X25519 still works, at the cost of one more round trip in the handshake.
+- Changed: the release binaries and the image use rustls 0.23.49 (#230). In its first
+  TLS 1.3 handshake with an HTTPS decision backend, the router now sends a P-384 key
+  share next to the X25519MLKEM768 one, where it sent X25519 before. A backend that
+  supports only X25519 still works, at the cost of one more round trip in that
+  handshake. Later handshakes start with the group that the backend chose.
 - Changed: the release binaries and the image use tokio 1.54.2 (#231), and aws-lc-rs
   1.20.0, mio 1.2.6, socket2 0.6.7 and other transitive crates from the lock file
   maintenance (#232).
