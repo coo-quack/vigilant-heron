@@ -73,8 +73,8 @@ thiserror = "=2.0.21"
 tokio = { version = "=1.54.2", features = ["rt-multi-thread", "macros", "net", "time", "signal", "sync", "fs", "io-std"] }
 tower-service = "=0.3.3"
 
-tracing = "=0.1.44"
-tracing-subscriber = { version = "=0.3.23", features = ["json", "env-filter"] }
+tracing = "=0.1.45"
+tracing-subscriber = { version = "=0.3.24", features = ["json", "env-filter"] }
 
 [dev-dependencies]
 proptest = "=1.12.0"
