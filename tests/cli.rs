@@ -146,6 +146,24 @@ fn wait_for_pid_file(pid_file: &Path) -> Option<u32> {
     None
 }
 
+/// Waits until the file at `path` contains `text`, and fails after `READY`.
+fn wait_for_text(path: &Path, text: &str) -> Result<(), std::io::Error> {
+    let deadline = Instant::now() + READY;
+    loop {
+        let written = std::fs::read_to_string(path).unwrap_or_default();
+        if written.contains(text) {
+            return Ok(());
+        }
+        if Instant::now() >= deadline {
+            return Err(std::io::Error::other(format!(
+                "{text:?} never appeared in {}: {written}",
+                path.display()
+            )));
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
 /// The process id in a pid file, when it holds one.
 fn read_pid(pid_file: &Path) -> Option<u32> {
     std::fs::read_to_string(pid_file).ok()?.trim().parse().ok()
@@ -860,6 +878,8 @@ fn signal_reopen_keeps_serving_and_writes_to_a_new_access_log_file() -> Result<(
     ))?;
     let _router = foreground(&fixture.conf, &fixture.pid)?;
     assert!(wait_for(port, "example.com", "/before", 200).is_some());
+    // The access log is opened and written by its own task, so the file may not exist yet.
+    wait_for_text(&log, "/before")?;
     std::fs::rename(&log, fixture.dir.join("access.log.1"))?;
 
     let output = fixture.signal("reopen")?;
@@ -1096,21 +1116,7 @@ fn a_pid_file_that_cannot_be_locked_is_warned_about_and_the_router_still_serves(
         wait_for(port, "unknown.test", "/", 421).is_some(),
         "the router did not serve with an unlockable pid file"
     );
-    // The error log is written by its own task, so the line may come a moment after the answer.
-    let deadline = Instant::now() + READY;
-    loop {
-        let logged = std::fs::read_to_string(&log).unwrap_or_default();
-        if logged.contains("cannot lock the pid file") {
-            break;
-        }
-        if Instant::now() >= deadline {
-            return Err(std::io::Error::other(format!(
-                "no warning in the error log: {logged}"
-            )));
-        }
-        std::thread::sleep(Duration::from_millis(20));
-    }
-    Ok(())
+    wait_for_text(&log, "cannot lock the pid file")
 }
 
 #[test]
