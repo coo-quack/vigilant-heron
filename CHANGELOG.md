@@ -1,5 +1,12 @@
 # Changelog
 
+## v0.5.8 (2026-12-18)
+
+This release only updates dependencies. The router's own code is unchanged.
+
+- Changed: the release binaries and the image use hyper-rustls 0.27.11 (#239), and
+  tracing 0.1.45 and tracing-subscriber 0.3.24 (#238).
+
 ## v0.5.7 (2026-12-15)
 
 The router's own code is unchanged. The new rules are optional example files: they do
