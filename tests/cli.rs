@@ -9,6 +9,7 @@ use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::time::{Duration, Instant};
 
@@ -33,8 +34,24 @@ fn test_dir(name: &str) -> Result<PathBuf, std::io::Error> {
 }
 
 /// A free loopback port: bound and released, so the router can take it.
+///
+/// The port is below the default range that Linux (from 32768) and macOS (from 49152) pick
+/// from for `:0`. The system could hand a port from that range to another test before the
+/// router binds it. nextest runs each test in a process of its own, so each process id
+/// starts eight ports after the one before it.
 fn free_port() -> Result<u16, std::io::Error> {
-    Ok(TcpListener::bind("127.0.0.1:0")?.local_addr()?.port())
+    const FIRST: u16 = 20_000;
+    const COUNT: u32 = 12_000;
+    static NEXT: AtomicU32 = AtomicU32::new(0);
+
+    let start = std::process::id().wrapping_mul(8);
+    (0..COUNT)
+        .filter_map(|_| {
+            let offset = start.wrapping_add(NEXT.fetch_add(1, Ordering::Relaxed)) % COUNT;
+            u16::try_from(offset).ok().map(|offset| FIRST + offset)
+        })
+        .find(|port| TcpListener::bind(("127.0.0.1", *port)).is_ok())
+        .ok_or_else(|| std::io::Error::other("no free port"))
 }
 
 /// Runs the binary with `args`, with the token variable of the environment removed.
