@@ -112,7 +112,8 @@ pub(crate) type FaultSlot = Arc<Mutex<Option<BodyFault>>>;
 /// The first bytes of a request body, read for the decision.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Sniffed {
-    /// At most `inspect_body` bytes from the start of the body.
+    /// At most the read limit from the start of the body: `inspect_body`, or three times it
+    /// for a form body that `decode_form_body` decodes.
     pub(crate) prefix: Bytes,
     /// Whether the body continues past `prefix`.
     pub(crate) truncated: bool,
@@ -122,6 +123,14 @@ impl Sniffed {
     /// True when the request has no body at all.
     pub(crate) fn is_empty_body(&self) -> bool {
         self.prefix.is_empty() && !self.truncated
+    }
+
+    /// The first `limit` bytes of the prefix, or all of it when it is shorter.
+    ///
+    /// The prefix is longer than `inspect_body` when a form body is read further for
+    /// `decode_form_body`, and the rules see only the first `inspect_body` bytes.
+    pub(crate) fn head(&self, limit: usize) -> &[u8] {
+        self.prefix.get(..limit).unwrap_or(&self.prefix)
     }
 }
 
@@ -281,6 +290,8 @@ impl Body for ClientBody {
 
 #[cfg(test)]
 mod tests {
+    use rstest::rstest;
+
     use super::*;
 
     #[test]
@@ -295,6 +306,23 @@ mod tests {
             truncated: true,
         };
         assert!(!truncated.is_empty_body());
+    }
+
+    #[rstest]
+    #[case::shorter_than_the_limit(b"abc", 5, b"abc")]
+    #[case::as_long_as_the_limit(b"abcde", 5, b"abcde")]
+    #[case::longer_than_the_limit(b"abcdefgh", 5, b"abcde")]
+    #[case::zero_limit(b"abc", 0, b"")]
+    fn head_is_the_start_of_the_prefix_up_to_the_limit(
+        #[case] prefix: &'static [u8],
+        #[case] limit: usize,
+        #[case] expected: &[u8],
+    ) {
+        let sniffed = Sniffed {
+            prefix: Bytes::from_static(prefix),
+            truncated: false,
+        };
+        assert_eq!(sniffed.head(limit), expected);
     }
 
     #[test]

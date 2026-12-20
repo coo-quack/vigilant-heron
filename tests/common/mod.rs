@@ -81,10 +81,27 @@ pub(crate) struct Upstream {
 impl Upstream {
     /// Starts the echo upstream on an ephemeral loopback port.
     pub(crate) async fn start() -> Result<Self, BoxError> {
+        Self::start_with(false).await
+    }
+
+    /// Starts an echo upstream that also reads the request body and echoes it as `body`.
+    pub(crate) async fn start_echoing_body() -> Result<Self, BoxError> {
+        Self::start_with(true).await
+    }
+
+    async fn start_with(echo_body: bool) -> Result<Self, BoxError> {
         let listener = TcpListener::bind("127.0.0.1:0").await?;
         let addr = listener.local_addr()?;
-        let task = spawn_server(listener, |request: Request<Incoming>| async move {
-            let headers = request.headers();
+        let task = spawn_server(listener, move |request: Request<Incoming>| async move {
+            let (parts, body) = request.into_parts();
+            let headers = &parts.headers;
+            let received = if echo_body {
+                body.collect()
+                    .await
+                    .map_or_default(http_body_util::Collected::to_bytes)
+            } else {
+                Bytes::new()
+            };
             let header_text = |name: &str| {
                 headers
                     .get(name)
@@ -102,8 +119,9 @@ impl Upstream {
                 .collect();
             let echo = json!({
                 "headers": Value::Object(all_headers),
-                "method": request.method().as_str(),
-                "uri": request.uri().path_and_query().map_or("", |value| value.as_str()),
+                "method": parts.method.as_str(),
+                "uri": parts.uri.path_and_query().map_or("", |value| value.as_str()),
+                "body": String::from_utf8_lossy(&received),
                 "host": header_text("host"),
                 "x_forwarded_for": header_text("x-forwarded-for"),
                 "x_internal_present": headers.contains_key("x-internal"),

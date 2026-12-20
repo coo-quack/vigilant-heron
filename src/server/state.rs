@@ -36,7 +36,8 @@ pub(crate) struct AppState {
     pub(crate) sites: Vec<SiteConfig>,
     /// Upstream client of each site, in site order.
     pub(crate) proxies: Vec<Proxy>,
-    /// Bytes of the request body read for the decision.
+    /// Bytes of the request body read for the decision, and of the decoded text of a form
+    /// body sent to the backend with `decode_form_body`.
     pub(crate) inspect_body_bytes: usize,
     /// Header names dropped before the event is sent to the backend.
     pub(crate) backend_redact: Vec<String>,
@@ -44,6 +45,8 @@ pub(crate) struct AppState {
     pub(crate) backend_redact_fields: Vec<String>,
     /// Whether multipart file content is replaced before the event is sent (`redact_file_parts`).
     pub(crate) backend_redact_file_parts: bool,
+    /// Whether a form body is decoded for the backend (`decode_form_body`).
+    pub(crate) backend_decode_form_body: bool,
     /// The decision slots shared by all calls, and the `max_concurrency` they were built with.
     slots: Arc<Semaphore>,
     slots_limit: usize,
@@ -120,6 +123,7 @@ impl AppState {
             backend_redact,
             backend_redact_fields: config.decision.redact_fields.clone(),
             backend_redact_file_parts: config.decision.redact_file_parts,
+            backend_decode_form_body: config.decision.decode_form_body,
             slots,
             slots_limit: config.decision.max_concurrency,
             client_slots,

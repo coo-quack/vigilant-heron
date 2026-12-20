@@ -466,6 +466,23 @@ def report(split, rows_total, results, stopped, errors_missing_tokens, usd_per_m
     return "\n".join(lines)
 
 
+def decode_form_body_line(enabled):
+    return "decode_form_body on;" if enabled else "# decode_form_body is off, the default"
+
+
+def render_config(template, values, decode_form_body):
+    """Fills the @PLACEHOLDERS@ of the template; the form decoding line is on only when asked."""
+    values = {**values, "@DECODE_FORM_BODY@": decode_form_body_line(decode_form_body)}
+    for placeholder, value in values.items():
+        template = template.replace(placeholder, value)
+    return template
+
+
+def run_label(backend, decode_form_body):
+    """The name part of every file of a run: the backend, and `-decode` for decoded forms."""
+    return f"{backend}-decode" if decode_form_body else backend
+
+
 def start_stub_if_needed():
     if port_open(STUB_PORT):
         return None
@@ -489,6 +506,11 @@ def build_parser():
     parser.add_argument("--limit", type=int, help="send at most N rows of each split")
     parser.add_argument("--concurrency", type=int, default=4, help="rows in flight at the same time")
     parser.add_argument("--router", type=pathlib.Path, default=ROUTER_BIN)
+    parser.add_argument(
+        "--decode-form-body",
+        action="store_true",
+        help="run the router with `decode_form_body on;` (form bodies are decoded for the model)",
+    )
     return parser
 
 
@@ -529,22 +551,25 @@ def main():
         upstream_port = free_port()
         upstream = start_upstream(upstream_port)
         router_port = free_port()
-        config_path = RESULTS_DIR / f"{stamp}-{args.backend}-config.conf"
-        access_path = RESULTS_DIR / f"{stamp}-{args.backend}-access.jsonl"
+        label = run_label(args.backend, args.decode_form_body)
+        config_path = RESULTS_DIR / f"{stamp}-{label}-config.conf"
+        access_path = RESULTS_DIR / f"{stamp}-{label}-access.jsonl"
         access_path.touch()
-        config_text = TEMPLATE.read_text(encoding="utf-8")
-        for placeholder, value in {
-            "@LISTEN@": f"127.0.0.1:{router_port}",
-            "@UPSTREAM@": f"http://127.0.0.1:{upstream_port}",
-            "@BACKEND@": args.backend,
-            "@MODEL@": backend["model"],
-            "@DECISION_URL@": decision_url,
-            "@TOKEN_ENV@": backend["token_env"],
-            "@ACCESS_LOG@": str(access_path),
-        }.items():
-            config_text = config_text.replace(placeholder, value)
+        config_text = render_config(
+            TEMPLATE.read_text(encoding="utf-8"),
+            {
+                "@LISTEN@": f"127.0.0.1:{router_port}",
+                "@UPSTREAM@": f"http://127.0.0.1:{upstream_port}",
+                "@BACKEND@": args.backend,
+                "@MODEL@": backend["model"],
+                "@DECISION_URL@": decision_url,
+                "@TOKEN_ENV@": backend["token_env"],
+                "@ACCESS_LOG@": str(access_path),
+            },
+            args.decode_form_body,
+        )
         config_path.write_text(config_text, encoding="utf-8")
-        log_path = RESULTS_DIR / f"{stamp}-{args.backend}-router.log"
+        log_path = RESULTS_DIR / f"{stamp}-{label}-router.log"
         log_path.touch()
         env = dict(os.environ)
         env[backend["token_env"]] = token
@@ -565,7 +590,7 @@ def main():
             rows = load_rows(split)
             if args.limit is not None:
                 rows = rows[: args.limit]
-            result_path = RESULTS_DIR / f"{stamp}-{args.backend}-{split}.jsonl"
+            result_path = RESULTS_DIR / f"{stamp}-{label}-{split}.jsonl"
             result_files[split] = result_path
             try:
                 results = run_split(split, rows, router_port, log, budget, args.concurrency)
@@ -584,6 +609,7 @@ def main():
         markdown.append(
             "## Budget\n\n"
             f"- Backend: {args.backend} ({backend['model']}), price ${price} per million input tokens\n"
+            f"- Form bodies: {'decoded (decode_form_body on)' if args.decode_form_body else 'as sent (decode_form_body off)'}\n"
             f"- Concurrency: {args.concurrency}\n"
             f"- Input tokens billed in this run: {budget.run_tokens()}; {run_yen:.4f} JPY\n"
             f"- Spent before this run: {args.spent_yen:.4f} JPY\n"

@@ -136,6 +136,9 @@ pub struct DecisionConfig {
     pub redact_fields: Vec<String>,
     /// Whether the content of a multipart file part is replaced by `[REDACTED]`.
     pub redact_file_parts: bool,
+    /// Whether a form body is percent-decoded for the backend, and read up to three times
+    /// `inspect_body` so that the decoded text can fill it.
+    pub decode_form_body: bool,
 }
 
 /// Timers and header limits of client connections, set at the top level only.

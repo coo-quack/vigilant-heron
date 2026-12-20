@@ -1184,6 +1184,121 @@ async fn redact_file_parts_off_sends_the_start_of_the_file_but_not_the_password(
     proxy.stop().await
 }
 
+const FORM_CONTENT_TYPE: &str = "application/x-www-form-urlencoded";
+
+/// A form body that holds `count` Japanese characters, written as `%XX` escapes.
+fn japanese_form_body(count: usize) -> String {
+    format!("content={}", "%E3%81%82".repeat(count))
+}
+
+#[tokio::test]
+async fn decode_form_body_sends_the_decoded_form_and_forwards_the_raw_body() -> TestResult {
+    let upstream = Upstream::start_echoing_body().await?;
+    let stub = StubDecider::start().await?;
+    let config = config_text(&stub.decide_url(), &upstream.url(), GENEROUS_TIMEOUT_MS).replacen(
+        "    inspect_body 512;\n",
+        "    inspect_body 512;\n    decode_form_body on;\n",
+        1,
+    );
+    let proxy = start_proxy(&config).await?;
+
+    let raw = japanese_form_body(90);
+    assert!(raw.len() > 512 && raw.len() <= 1024, "{}", raw.len());
+    let reply = send(
+        &proxy.base(),
+        Method::POST,
+        "/post",
+        "example.com",
+        &[("content-type", FORM_CONTENT_TYPE)],
+        Bytes::from(raw.clone()),
+    )
+    .await?;
+
+    assert_eq!(reply.status, StatusCode::OK);
+    assert_eq!(reply.json()["body"], raw.as_str());
+    let event = stub.last_event().unwrap_or_default();
+    assert_eq!(
+        event["event"]["untrusted"]["body"],
+        format!("content={}", "あ".repeat(90)).as_str()
+    );
+    assert_eq!(event["event"]["meta"]["body_truncated"], false);
+    proxy.stop().await
+}
+
+#[tokio::test]
+async fn decode_form_body_cuts_a_long_form_after_decoding_and_forwards_all_of_it() -> TestResult {
+    let upstream = Upstream::start_echoing_body().await?;
+    let stub = StubDecider::start().await?;
+    let config = config_text(&stub.decide_url(), &upstream.url(), GENEROUS_TIMEOUT_MS)
+        .replacen(
+            "    inspect_body 512;\n",
+            "    inspect_body 512;\n    decode_form_body on;\n",
+            1,
+        )
+        .replacen(
+            "client_max_body_size 1024;",
+            "client_max_body_size 8192;",
+            1,
+        );
+    let proxy = start_proxy(&config).await?;
+
+    let raw = japanese_form_body(300);
+    assert!(raw.len() > 3 * 512, "{}", raw.len());
+    let reply = send(
+        &proxy.base(),
+        Method::POST,
+        "/post",
+        "example.com",
+        &[("content-type", FORM_CONTENT_TYPE)],
+        Bytes::from(raw.clone()),
+    )
+    .await?;
+
+    assert_eq!(reply.status, StatusCode::OK);
+    assert_eq!(reply.json()["body"], raw.as_str());
+    let event = stub.last_event().unwrap_or_default();
+    let sent = event["event"]["untrusted"]["body"]
+        .as_str()
+        .unwrap_or_default();
+    assert_eq!(sent, format!("content={}", "あ".repeat(168)).as_str());
+    assert!(sent.len() <= 512, "{}", sent.len());
+    assert_eq!(event["event"]["meta"]["body_truncated"], true);
+    proxy.stop().await
+}
+
+#[tokio::test]
+async fn decode_form_body_off_sends_the_form_as_it_was_encoded() -> TestResult {
+    let upstream = Upstream::start_echoing_body().await?;
+    let stub = StubDecider::start().await?;
+    let proxy = start_proxy(&config_text(
+        &stub.decide_url(),
+        &upstream.url(),
+        GENEROUS_TIMEOUT_MS,
+    ))
+    .await?;
+
+    let raw = japanese_form_body(90);
+    let reply = send(
+        &proxy.base(),
+        Method::POST,
+        "/post",
+        "example.com",
+        &[("content-type", FORM_CONTENT_TYPE)],
+        Bytes::from(raw.clone()),
+    )
+    .await?;
+
+    assert_eq!(reply.status, StatusCode::OK);
+    assert_eq!(reply.json()["body"], raw.as_str());
+    let event = stub.last_event().unwrap_or_default();
+    assert_eq!(
+        event["event"]["untrusted"]["body"],
+        raw.get(..512).unwrap_or_default()
+    );
+    assert_eq!(event["event"]["meta"]["body_truncated"], true);
+    proxy.stop().await
+}
+
 /// An upstream that answers every request with `response`, written as raw bytes so that
 /// it can carry what an HTTP library would drop, and then closes the connection.
 async fn start_raw_upstream(response: &'static str) -> Result<String, common::BoxError> {
