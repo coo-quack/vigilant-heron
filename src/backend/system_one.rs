@@ -339,6 +339,7 @@ mod tests {
             redact_headers: &[],
             redact_fields: &[],
             redact_file_parts: true,
+            decode_form_body: false,
             inspect_body_bytes: 1024,
         })
     }

@@ -50,4 +50,6 @@ exclude_re = [
     # PUMP_BUFFER: the copy buffer size only sets how many bytes move per read; the bytes
     # are the same.
     'src/tunnel\.rs:25:31: replace \* with \+$',
+    # The two hex digits of an escape fill different nibbles, so `a | b` and `a ^ b` agree.
+    'replace \| with \^ in escape_byte$',
 ]

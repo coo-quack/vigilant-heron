@@ -724,6 +724,57 @@ async fn a_body_rule_sees_only_the_inspected_prefix() -> TestResult {
 }
 
 #[tokio::test]
+async fn a_body_rule_sees_only_the_inspected_prefix_when_a_form_is_decoded() -> TestResult {
+    let decider = StubDecider::start().await?;
+    let upstream = Upstream::start().await?;
+    let log = log_path("body-prefix-decoded");
+    let _ = std::fs::remove_file(&log);
+    let text = config(
+        &log,
+        &decider.decide_url(),
+        &upstream.url(),
+        "",
+        "    rule body-marker {\n        description \"marker\";\n        action block;\n        body ~ \"MARKER\";\n    }",
+    )
+    .replacen(
+        "    inspect_body 512;\n",
+        "    inspect_body 512;\n    decode_form_body on;\n",
+        1,
+    );
+    let proxy = start_proxy(&text).await?;
+    let form = [("content-type", "application/x-www-form-urlencoded")];
+
+    // The form is read up to 1536 bytes for the backend, and the marker is within that.
+    let late = format!("pad={}&m=MARKER", "a".repeat(600));
+    let reply = send(
+        &proxy.base(),
+        Method::POST,
+        "/post",
+        "example.com",
+        &form,
+        Bytes::from(late),
+    )
+    .await?;
+    assert_eq!(
+        reply.status,
+        StatusCode::OK,
+        "a marker past inspect_body is not seen by the rule, though the form is read further"
+    );
+
+    let early = send(
+        &proxy.base(),
+        Method::POST,
+        "/post",
+        "example.com",
+        &form,
+        Bytes::from(format!("m=MARKER&pad={}", "a".repeat(600))),
+    )
+    .await?;
+    assert_eq!(early.status, StatusCode::FORBIDDEN);
+    proxy.stop().await
+}
+
+#[tokio::test]
 async fn a_denied_client_on_a_shadow_site_is_forwarded_and_recorded_as_a_block() -> TestResult {
     let decider = StubDecider::start().await?;
     let upstream = Upstream::start().await?;

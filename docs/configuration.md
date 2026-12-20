@@ -561,6 +561,8 @@ Behind a shared address, such as an office or school NAT, or a proxy whose real 
 
 Bytes of the request body sent to the backend. The rest of the body is streamed to the upstream after the decision and is not buffered.
 
+With [`decode_form_body`](#decode-form-body) `on`, the limit applies to the decoded text of a form body, and the router reads such a body up to three times `inspect_body` so that the decoded text can fill it. Body rules still see only the first `inspect_body` bytes.
+
 ### `max_body`
 
 - **Syntax:** none. Removed.
@@ -591,6 +593,26 @@ Extra field names whose values are replaced by `[REDACTED]` before the event is 
 - **Context:** decision.
 
 Whether the content of a file part in a `multipart/form-data` body is replaced by `[REDACTED]` before the event is sent to the backend. A file part is a part whose `Content-Disposition` has a `filename` or `filename*` parameter. Its part headers, with the field name, the file name and the content type, are always sent, so the model still sees the file name and the content type, for example a `.php` file sent as `image/jpeg`. With `off`, the content is sent like any other part, up to `inspect_body`. A file part whose field name is sensitive or named in `redact_field` is redacted either way.
+
+### `decode_form_body`
+
+- **Syntax:** `decode_form_body on | off;`
+- **Default:** `off`.
+- **Context:** decision.
+
+Whether a form body (`application/x-www-form-urlencoded`) is percent-decoded before the event is sent to the backend. A Japanese character takes 3 bytes in UTF-8 and 9 bytes once it is percent-encoded, so encoded Japanese text is about three times as long, and the model reads each escape as several tokens. With `inspect_body` at 8k, the model reads about 900 characters of an encoded post (8000 / 9) and about 2,700 characters of a decoded one (8000 / 3), and with `off` it sees nothing of what follows. With `on`, the text is decoded first, so the same `inspect_body` shows more of it. Other bodies and the query string are not changed.
+
+Sensitive fields are redacted first, by their decoded names, and then each name and value is decoded: `+` becomes a space, and `%XX` becomes the character it stands for. These stay as they were written, so that decoding does not change how the form is split, and a character a reader cannot see stays visible as its escape:
+
+- The characters `&`, `;`, `=`, `%` and `+`. A decoded `%26` would split a field, and a decoded `%25` or `%2B` could be read as another escape.
+- Control characters, except TAB, line feed and carriage return.
+- Characters that a reader does not see: the characters that Unicode marks as ignorable by default (`Default_Ignorable_Code_Point`, such as U+200B, U+FEFF, U+202E and the Hangul filler U+3164), the line and paragraph separators (U+2028 and U+2029), and the interlinear annotation marks (U+FFF9 to U+FFFB).
+- Bytes that are not valid UTF-8. A run of escapes is read together, so `%E3%81%82%E3` becomes the character あ followed by the escape `%E3`.
+- A `%` that is not followed by two hex digits, and a hex digit that would join such a `%` into a new escape.
+
+The limit `inspect_body` then applies to the decoded text, and `body_truncated` is set when the text was cut or the body goes on past what was read. A form body is read up to three times `inspect_body`, because a three-byte escape decodes to as little as one byte. The rules still see only the first `inspect_body` bytes, as they do with `off`, and the upstream receives the body exactly as the client sent it.
+
+The model's scores can change when the text it reads changes. Run the new setting in [shadow mode](/how-it-works#shadow-mode), or on the labelled sets with `eval/run.py --decode-form-body`, before you enforce it. [Evaluation](/evaluation#decoded-form-bodies) shows what it changed on the labelled sets.
 
 ## Site block
 

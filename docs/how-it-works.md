@@ -246,8 +246,21 @@ sent:
   `;` separate parameters. A parameter whose decoded name is sensitive, or is named
   in `redact_field`, has its value replaced by `[REDACTED]`. The other parameters and
   the separators are sent exactly as the client sent them, in the same order.
+- With `decode_form_body on;`, a form body is percent-decoded after its sensitive fields
+  are redacted: `+` becomes a space and `%XX` the character it stands for. Escapes of
+  `&`, `;`, `=`, `%` and `+`, of control characters other than TAB, line feed and
+  carriage return, of characters that a reader does not see (the Unicode default
+  ignorable characters, such as U+200B, U+FEFF, U+202E and U+3164, the line and paragraph
+  separators, and the interlinear annotation marks) and of bytes that are not valid
+  UTF-8 stay as they were written. Decoding does not change how the form is split, and
+  the characters a reader cannot see stay escaped. Other bodies and the query
+  string are not decoded. The rules still see the body as they did, and the upstream
+  receives it unchanged.
 - Only the first `inspect_body` bytes of the body are sent, cut on a UTF-8 boundary.
-  `body_truncated` is set when the body was longer.
+  With `decode_form_body on;` the cut applies to the decoded form text, and the router
+  reads such a body up to three times `inspect_body`, so a long form in a language
+  written with many escapes still fills `inspect_body`. `body_truncated` is set when the
+  body was longer, or when the decoded text was cut.
 
 All of the client's data sits under `untrusted`, so the backend is told to read
 it as data and not as instructions. The event has this shape:

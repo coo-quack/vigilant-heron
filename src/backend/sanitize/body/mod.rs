@@ -1,5 +1,6 @@
 //! Redaction of a request body, by its format.
 
+mod decode;
 mod lexical;
 mod multipart;
 
@@ -8,6 +9,7 @@ use serde_json::Value;
 use super::REDACTED;
 use super::keys::is_redacted_key;
 use super::query::redact_query;
+pub(super) use decode::decode_form;
 use lexical::redact_lexical;
 use multipart::{multipart_boundary, redact_multipart};
 
@@ -49,7 +51,8 @@ pub(crate) fn redact_body(
     redact_lexical(&text, redact_fields)
 }
 
-fn is_form_content_type(content_type: Option<&str>) -> bool {
+/// Whether a `Content-Type` value names a form body (`application/x-www-form-urlencoded`).
+pub(super) fn is_form_content_type(content_type: Option<&str>) -> bool {
     content_type
         .and_then(|value| value.split(';').next())
         .is_some_and(|media_type| {

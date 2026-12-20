@@ -4,8 +4,9 @@
 //! body sniff, deterministic rules, backend call, policy, forwarding. Limits and
 //! the access list run before the body is read. Rules are decided before the
 //! backend is called, so no failure setting can turn a rule block into an allow.
-//! Only the first `inspect_body` bytes of a body reach the backend; the rest is
-//! streamed to the upstream after the decision.
+//! Only the first `inspect_body` bytes of a body reach the backend (of its decoded text,
+//! for a form body with `decode_form_body`); the rest is streamed to the upstream after
+//! the decision.
 
 mod record;
 mod reload;
@@ -517,7 +518,14 @@ async fn pipeline(
             truncated: false,
         }
     } else {
-        match body.sniff(state.inspect_body_bytes).await {
+        // A form body is read further when it is decoded, so that the decoded text can fill
+        // `inspect_body`. The rules still see only the first `inspect_body` bytes.
+        let read_limit = sanitize::body_read_limit(
+            &parts.headers,
+            state.inspect_body_bytes,
+            state.backend_decode_form_body,
+        );
+        match body.sniff(read_limit).await {
             Ok(sniffed) => sniffed,
             Err(error) => {
                 let (status, reason) = body_failure(error.as_ref());
@@ -536,7 +544,7 @@ async fn pipeline(
             &views,
             parts.uri.query(),
             &parts.headers,
-            sniffed.prefix.as_ref(),
+            sniffed.head(state.inspect_body_bytes),
             trace.client_addr,
         );
         let screening = prefilter::screen(site, &input, &lowered, sniffed.is_empty_body());
@@ -677,6 +685,7 @@ async fn assess(
                 redact_headers: &state.backend_redact,
                 redact_fields: &state.backend_redact_fields,
                 redact_file_parts: state.backend_redact_file_parts,
+                decode_form_body: state.backend_decode_form_body,
                 inspect_body_bytes: state.inspect_body_bytes,
             });
             match state.backend.decide(&event).await {

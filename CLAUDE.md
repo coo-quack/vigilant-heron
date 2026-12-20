@@ -59,7 +59,7 @@ src/
   tooling/shadow_report.rs # shadow-report: plain-text summary of json access logs (overview, per day, blocked lines, bursts, backend per hour, tokens)
   request_id.rs  # Request ids: the request-id header value or a generated id, and the X-Request-ID response header
   backend/       # The decision backends: mod.rs (Backend enum with decide, the configured backend)
-  backend/sanitize/ # Backend event and its truncation; keys (sensitive names, header drop), query and body redaction (multipart, lexical)
+  backend/sanitize/ # Backend event and its truncation; keys (sensitive names, header drop), query and body redaction (multipart, lexical), decoding of a form body (`decode_form_body`)
   backend/decision/ # Shared HTTPS transport and limits, HTTP backend (mod.rs); slots.rs (ClientSlots, the per-client cap on calls in flight)
   backend/system_one.rs # System One backends (Clef, Jev): questions, request, response parsing, API token type
   policy.rs      # Pure decision table (rules, thresholds, failure settings, shadow)
@@ -68,7 +68,7 @@ src/
   transport/     # Client socket: ClientIo with header, keep-alive and send timers and lingering close (client); header limits (414/400) and the header scanner (head)
   phase.rs       # Phase of a client connection (awaiting header, keep-alive, busy, closing, tunnelling), shared by the client socket, the response body wrapper and the request handler
   sync.rs        # Mutex lock helper that ignores poisoning
-  body.rs        # Request body: sniff of inspect_body, replay, client_max_body_size, frame timers, keep-alive marker
+  body.rs        # Request body: sniff of the read limit (inspect_body, or three times it for a decoded form), replay, client_max_body_size, frame timers, keep-alive marker
   finish.rs      # Response body wrapper: sets the connection phase (keep-alive or close) when the response ends, holds limit_conn permits
   server/        # Accept loop, reload (watch channel of the state), shutdown drain, per-request pipeline (mod.rs); state.rs (AppState), reload.rs, respond.rs (responses), record.rs (access records)
   error.rs       # Error types

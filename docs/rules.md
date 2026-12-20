@@ -141,7 +141,8 @@ this.
   most twice, so a double-encoded escape is undone, and NUL bytes are removed.
 - **Header values**: the same decoding as the query, except that `+` is literal.
 - **Body**: only the first `inspect_body` bytes, decoded as the query. A body
-  condition cannot see later bytes. Multipart structure is not parsed.
+  condition cannot see later bytes, not even when `decode_form_body` makes the
+  router read a form body further for the backend. Multipart structure is not parsed.
 - **`client`**: the realip address.
 
 Regexes use the `regex` crate. Matching takes time linear in the input and never

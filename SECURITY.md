@@ -31,7 +31,13 @@ and `business_name` are sent. Multipart
 (`multipart/form-data`) bodies are split into parts and redacted by part name, and
 the content of a file part (a part with a `filename`) is replaced unless
 `redact_file_parts off;` is set. A multipart body whose framing is broken is
-scanned as text instead, so the part-name rule does not apply to it. Text outside the parts, such as a preamble before the first delimiter, is scanned as text too. Everything else, which
+scanned as text instead, so the part-name rule does not apply to it. Text outside the parts, such as a preamble before the first delimiter, is scanned as text too. With
+`decode_form_body on;`, a form body is percent-decoded after that redaction, so the
+backend reads the characters and not the escapes. The same fields are redacted, and
+escapes that would change how the form is split, control characters and characters a
+reader cannot see stay encoded. The decoded text is shorter, so more of the body fits
+in `inspect_body`: fields that follow a long value and would be cut off while encoded
+reach the backend. Everything else, which
 can include personal data typed into forms, reaches the backend. Point the
 router at a backend you may disclose that data to, or run the decision model
 yourself.
@@ -76,7 +82,9 @@ nginx's, and the table in the README lists them all.
   read; a chunked body is cut off once it grows past the limit.
 - A request body is not held in memory. The first `inspect_body` bytes (8k by
   default) are read for the decision, and the rest is streamed to the upstream.
-  Memory per request is therefore bounded by `inspect_body`, one read frame, and
+  With `decode_form_body on;` a form body is read up to three times that far.
+  Memory per request is therefore bounded by `inspect_body` (three times it for
+  such a form), one read frame, and
   hyper's buffers, not by the body size. Before this, up to 10 MB of each body
   was buffered.
 - Each connection still costs hyper's read buffer, which is about 408 KiB at
