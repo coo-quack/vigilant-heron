@@ -116,6 +116,10 @@ Options:
   it, so the 30 JPY budget is shared by all runs. The report prints the
   cumulative total.
 - `--router PATH`: another router binary
+- `--decode-form-body`: runs the router with `decode_form_body on;`, so form bodies reach
+  the model decoded. The run's files carry `-decode` after the backend name, and the
+  report's Budget section says whether forms were decoded. Run it next to a run without
+  the flag and compare the two, since the model's scores can change.
 
 ## Budget guard
 

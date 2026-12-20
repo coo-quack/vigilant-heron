@@ -143,4 +143,5 @@ pub const DECISION_DIRECTIVES: &[&str] = &[
     "redact_header",
     "redact_field",
     "redact_file_parts",
+    "decode_form_body",
 ];

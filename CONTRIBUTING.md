@@ -25,7 +25,6 @@ bash scripts/e2e.sh                                        # e2e job
 cargo deny --locked check                                  # audit job
 cargo machete                                              # deadcode job
 pnpm run dup                                               # duplication job
-cargo mutants --in-diff pr.diff                            # mutants-diff job (see Mutation testing)
 cargo bench --bench hot_path                              # benchmarks (bench job runs them once with -- --test)
 docker buildx build --target binaries --platform linux/amd64,linux/arm64 \
   --output type=local,dest=dist .                         # release-build job; then, on Linux:
@@ -77,11 +76,23 @@ and runs the tests. A test should fail for each change. If every test still
 passes, that change is a **missed mutant**, which means a test is missing or
 too weak.
 
-`.github/workflows/mutants.yml` runs it every Sunday night (Monday 03:17 JST)
-in 20 shards. When the run finds missed mutants, timed-out mutants, or fails,
-it opens or updates the issue "Weekly mutation testing: findings". When a later
-run is clean, it closes that issue. The full output is in the `mutants-*`
-artifacts of the run. The settings are in `.cargo/mutants.toml`.
+`.github/workflows/mutants.yml` runs it once a month, on the 1st at 18:17 UTC
+(03:17 JST on the 2nd). The monthly run tries only the lines that changed since
+the last run that ended successfully. When it finds no such run to start from,
+it tries the whole tree. It splits the mutants over at most 20 shards, by how
+many there are, and ends without trying anything when there are none. A run that
+finds a missed or timed-out mutant ends as a failure, so the next run tries the
+same lines again.
+
+To try the whole tree (about 2,500 mutants, about 22 hours of runner time),
+start the workflow by hand: `gh workflow run mutants.yml -f scope=full`. Do this
+after you delete or weaken a test without changing the code, because a run of
+the changed lines cannot notice that.
+
+When the run finds missed mutants, timed-out mutants, or fails, it opens or
+updates the issue "Monthly mutation testing: findings". When a later run is
+clean, it closes that issue. The full output is in the `mutants-*` artifacts of
+the run. The settings are in `.cargo/mutants.toml`.
 
 cargo-mutants runs the tests with cargo-nextest, in the `mutants` profile of
 `.config/nextest.toml`. A test that runs for 60 s is stopped and counts as
@@ -89,16 +100,9 @@ failed, so a mutant that makes one test loop forever is caught, not timed out.
 Install both tools to run it yourself: `cargo install --locked cargo-mutants cargo-nextest`.
 nextest does not run doctests, and the workspace has none.
 
-Every PR also runs the `mutants-diff` check. It mutates only the lines the PR
-changes (`cargo mutants --in-diff`), split over parallel shards: 8 shards for a PR
-to `develop`, and 32 shards for a PR to `main`, which is a release PR and covers
-everything since the last release. The check fails when a test misses one of
-those mutants, and the job summary lists them. A PR that changes no Rust code
-passes at once.
-
-On a PR to `develop` the check is not required, so it does not block the merge.
-On a PR to `main` it is a required check, so a missed mutant blocks the merge. To
-run the same check before you push:
+Mutation testing does not run on pull requests. A missed mutant that the
+monthly run finds is fixed in a later PR. To try only the lines you change, use
+the following commands:
 
 ```bash
 git diff origin/develop...HEAD > pr.diff   # origin/main...HEAD for a PR to main
@@ -209,8 +213,7 @@ both platforms, checks the binaries, and pushes, tags and releases nothing.
 
 Branch protection on `develop` and `main` is managed in coo-quack/iac. It
 requires these CI jobs to pass before a PR can be merged: `audit`, `lint`, `fmt`,
-`test`, `e2e`, `deadcode`, `duplication`, `bench` and `release-build`. On `main`
-it also requires `mutants-diff` (see Mutation testing). Rulesets
+`test`, `e2e`, `deadcode`, `duplication`, `bench` and `release-build`. Rulesets
 add reviews: a change to a path listed in `.github/CODEOWNERS` needs its owner's
 approval on both branches, and a PR to `main` needs one approving review.
 

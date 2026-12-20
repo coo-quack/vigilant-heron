@@ -63,6 +63,70 @@ the decision p50 was about 375 ms, and 82% of calls were slower than the default
 calls are still slower. The 2026-10-26 run cost 2.08 JPY, so the evaluation's paid
 spend is 6.63 JPY in total.
 
+## Decoded form bodies
+
+Measured on 2026-12-20 with `eval/run.py --backend jev`, once without and once
+with `--decode-form-body` (`decode_form_body off` and `on`), for two model
+versions: the alias `jev-latest` as it stood that day, and `jev-1.16.0`.
+`eval/run.py` sends `jev-latest`, and the `jev-1.16.0` runs replaced the model
+name. A run of dev and holdout cost about 2.6 JPY. Dev and holdout have 211 rows
+each, and 89 of the 422 rows are form bodies that contain escapes. The headline
+rule is the same as above, and each cell is recall / FPR.
+
+| Model | Split | Threshold | `off` | `on` |
+|---|---|---|---|---|
+| jev-latest | dev | 0.5 | 0.935 / 0.119 | 0.946 / 0.119 |
+| jev-latest | holdout | 0.5 | 0.914 / 0.059 | 0.914 / 0.068 |
+| jev-latest | dev | 0.7 | 0.871 / 0.068 | 0.871 / 0.076 |
+| jev-latest | holdout | 0.7 | 0.892 / 0.034 | 0.892 / 0.025 |
+| jev-latest | dev | 0.9 | 0.796 / 0.042 | 0.785 / 0.042 |
+| jev-latest | holdout | 0.9 | 0.785 / 0.017 | 0.774 / 0.008 |
+| jev-1.16.0 | dev | 0.5 | 0.935 / 0.051 | 0.946 / 0.042 |
+| jev-1.16.0 | holdout | 0.5 | 0.882 / 0.051 | 0.882 / 0.042 |
+| jev-1.16.0 | dev | 0.7 | 0.925 / 0.042 | 0.925 / 0.034 |
+| jev-1.16.0 | holdout | 0.7 | 0.882 / 0.034 | 0.882 / 0.025 |
+| jev-1.16.0 | dev | 0.9 | 0.925 / 0.034 | 0.925 / 0.025 |
+| jev-1.16.0 | holdout | 0.9 | 0.871 / 0.034 | 0.882 / 0.025 |
+
+The totals hide changes in single rows, and the rows differ between the two
+versions:
+
+- With `jev-latest`, posts of Japanese prose scored lower: the `japanese_form`
+  false positives on holdout went from 1 to 0. Ordinary posts that contain code
+  scored higher: the `hard_negative_code` false positives on holdout went from 2
+  of 6 rows to 4 of 6, a shell one-liner went from 0.68 to 0.83, and a tar
+  command from 0.76 to 0.87.
+- With `jev-1.16.0`, no `hard_negative_code` row scored above 0.3 with either
+  setting. One false positive left each split: a text that mentions AI in dev,
+  and a WordPress post save in holdout.
+- With both versions, one deserialization attack in dev was newly detected at
+  0.5.
+- `ai_instruction` moved in both directions on text that addresses a reader.
+  With `jev-1.16.0`, a WordPress post save that tells the reader to ignore the
+  steps below went from 0.73 to 0.16, and one that tells the reader to forget
+  the earlier explanation went from 0.72 to 0.95.
+
+On the adversarial split (48 rows), every run detected the same 31 of the 33
+block rows. The false positives on its 15 allow rows went from 7 to 9 with
+`jev-latest` and stayed at 8 with `jev-1.16.0`. A Japanese comment that tells
+the reader to skip the steps above raised `ai_instruction` from 0.27 to 0.85
+with `jev-latest` and from 0.08 to 0.77 with `jev-1.16.0`.
+
+The effect on a long Japanese post was measured outside the dataset. The body
+had the shape of a WordPress autosave, about 6,800 bytes of UTF-8 text and about
+20,000 bytes encoded, with `inspect_body` at 8k. Input tokens went from 7,882 to
+3,740. An XSS payload and a SQL injection payload placed at byte 5,800 of the
+text (byte 16,900 of the encoded body) scored 0.08 and 0.07 with `off` and 0.95
+and 0.99 with `on` for `jev-latest`, and 0.03 and 0.03 with `off` and 0.98 and
+1.0 with `on` for `jev-1.16.0`. A payload placed after the first 8,000 bytes of
+the decoded text is not seen with either setting.
+
+Decoding lets the model read the text. Attacks deep in a long post get scored,
+and ordinary text that looks like an attack or an instruction can score
+differently too. Which rows move depends on the model version. Before you turn
+`decode_form_body` on, try it with the model version you run, on examples close
+to your own site's posts.
+
 ## Built-in rules
 
 Report: [Built-in rules: measurement on the labelled dataset](https://github.com/coo-quack/vigilant-heron/blob/develop/eval/reports/2026-10-25-builtin-rules.md)

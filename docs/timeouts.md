@@ -64,12 +64,14 @@ every mode. A graceful shutdown waits for lingering closes that are in progress.
 - The upstream timers apply in the upstream client (`src/proxy/`).
 
 Request bodies are streamed. The router reads the first `inspect_body` bytes for
-the decision and forwards the rest as the upstream reads it. A body over
+the decision (up to three times that for a form body when `decode_form_body` is
+`on`) and forwards the rest as the upstream reads it. A body over
 `client_max_body_size` is refused with 413 when `Content-Length` shows it, before
 anything is read. A chunked body that grows past the limit is cut off: the
 upstream request is aborted and the client gets 413, unless the upstream has
 already answered, in which case the connection closes. Memory per request is
-bounded by `inspect_body` and a few buffers, not by the body size.
+bounded by `inspect_body` (three times it for such a form) and a few buffers, not
+by the body size.
 
 The header limits are checked on the first bytes of each request. A request
 pipelined behind another on the same connection is not checked by them, only by

@@ -1,5 +1,32 @@
 # Changelog
 
+## v0.6.0 (2026-12-20)
+
+With the defaults the router behaves as it did in v0.5.8. The new directive is off until
+a configuration turns it on.
+
+- Added: the decision directive `decode_form_body on | off;`, off by default (#251).
+  With `on`, a form body (`application/x-www-form-urlencoded`) is percent-decoded after
+  its sensitive fields are redacted and before it is sent to the decision backend, so the
+  model reads the text and not the escapes. Encoded Japanese text is about three times as
+  long as the text itself, so more of a post fits in `inspect_body`. A form body is then
+  read up to three times `inspect_body`, and the decoded text is cut at `inspect_body`.
+  Escapes that would change how the form is split, control characters, characters a
+  reader does not see and bytes that are not valid UTF-8 stay as they were written. The
+  rules still see the first `inspect_body` bytes of the raw body, and the upstream
+  receives the body unchanged. The model's scores can change, so run the setting in
+  shadow mode first. [`decode_form_body`](/configuration#decode-form-body) describes the
+  directive, and [Decoded form bodies](/evaluation#decoded-form-bodies) has the
+  comparison on the labelled sets.
+- Added: `eval/run.py --decode-form-body` runs the evaluation with the directive on
+  (#251).
+- Tests: the cli tests take their free ports from outside the ephemeral range (#243) and
+  wait for the access log line before the reopen test moves the file (#244).
+- CI: mutation testing runs once a month on the lines changed since the last passing
+  run, and no longer on pull requests (#250). actions/upload-pages-artifact 5.0.1 (#245),
+  jscpd 5.4.4 (#246), pnpm 12.30.1 (#247), Node 26.15.1 (#248) and
+  actions/create-github-app-token 3.5.0 (#249) get updates.
+
 ## v0.5.8 (2026-12-18)
 
 This release only updates dependencies. The router's own code is unchanged.

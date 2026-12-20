@@ -86,6 +86,7 @@ struct DecisionDraft<'a> {
     redact_headers: Vec<String>,
     redact_fields: Vec<String>,
     redact_file_parts: bool,
+    decode_form_body: bool,
     /// The `backend` directive, or the `decision` directive when there is none.
     backend_line: &'a Directive,
     /// The `api_token_env` directive, or the `decision` directive when there is none.
@@ -112,6 +113,7 @@ impl<'a> DecisionDraft<'a> {
             redact_headers: Vec::new(),
             redact_fields: Vec::new(),
             redact_file_parts: true,
+            decode_form_body: false,
             backend_line: directive,
             token_line: directive,
             model_line: directive,
@@ -168,6 +170,7 @@ impl<'a> DecisionDraft<'a> {
                 "\"redact_field\" needs at least one field name",
             )?),
             "redact_file_parts" => self.redact_file_parts = parse_bool(child, one_arg(child)?)?,
+            "decode_form_body" => self.decode_form_body = parse_bool(child, one_arg(child)?)?,
             other => {
                 return Err(invalid(
                     child,
@@ -203,6 +206,7 @@ impl<'a> DecisionDraft<'a> {
             redact_headers: self.redact_headers,
             redact_fields: self.redact_fields,
             redact_file_parts: self.redact_file_parts,
+            decode_form_body: self.decode_form_body,
         })
     }
 
@@ -699,6 +703,33 @@ mod tests {
     }
 
     #[test]
+    fn decode_form_body_defaults_to_off() -> Result<(), ConfigError> {
+        let config = parse(&with_decision("    backend http;\n"))?;
+        assert!(!config.decision.decode_form_body);
+        Ok(())
+    }
+
+    #[rstest]
+    #[case::on("on", true)]
+    #[case::off("off", false)]
+    fn decode_form_body_reads_on_and_off(
+        #[case] value: &str,
+        #[case] expected: bool,
+    ) -> Result<(), ConfigError> {
+        let text = with_decision(&format!(
+            "    backend http;\n    decode_form_body {value};\n"
+        ));
+        assert_eq!(parse(&text)?.decision.decode_form_body, expected);
+        Ok(())
+    }
+
+    #[test]
+    fn decode_form_body_rejects_other_values() {
+        let text = with_decision("    backend http;\n    decode_form_body yes;\n");
+        assert!(message(parse(&text)).contains("\"decode_form_body\" must be \"on\" or \"off\""));
+    }
+
+    #[test]
     fn redact_header_needs_a_name() {
         let text = with_decision("    backend http;\n    redact_header;\n");
         assert!(message(parse(&text)).contains("\"redact_header\" needs at least one header name"));
@@ -812,6 +843,14 @@ mod tests {
             "    backend http;\n    redact_file_parts on;\n    redact_file_parts off;\n",
         );
         assert!(message(parse(&text)).contains("duplicate directive \"redact_file_parts\""));
+    }
+
+    #[test]
+    fn decode_form_body_is_set_once() {
+        let text = with_decision(
+            "    backend http;\n    decode_form_body on;\n    decode_form_body off;\n",
+        );
+        assert!(message(parse(&text)).contains("duplicate directive \"decode_form_body\""));
     }
 
     #[test]

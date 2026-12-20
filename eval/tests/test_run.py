@@ -54,6 +54,36 @@ class Splits(unittest.TestCase):
         self.assertEqual({row["split"] for row in run.load_rows("adversarial")}, {"adversarial"})
 
 
+class DecodeFormBody(unittest.TestCase):
+    TEMPLATE = run.TEMPLATE.read_text(encoding="utf-8")
+    VALUES = {"@LISTEN@": "127.0.0.1:1", "@UPSTREAM@": "http://127.0.0.1:2"}
+
+    def test_the_flag_is_off_by_default(self):
+        self.assertFalse(run.build_parser().parse_args([]).decode_form_body)
+        self.assertTrue(run.build_parser().parse_args(["--decode-form-body"]).decode_form_body)
+
+    def test_the_template_has_a_placeholder_for_the_setting(self):
+        self.assertIn("@DECODE_FORM_BODY@", self.TEMPLATE)
+        self.assertNotIn("decode_form_body on", self.TEMPLATE)
+
+    def test_the_router_config_has_the_setting_only_when_asked(self):
+        on = run.render_config(self.TEMPLATE, self.VALUES, True)
+        off = run.render_config(self.TEMPLATE, self.VALUES, False)
+        self.assertIn("\n    decode_form_body on;\n", on)
+        self.assertNotIn("decode_form_body on", off)
+        self.assertNotIn("@DECODE_FORM_BODY@", on + off)
+
+    def test_the_setting_sits_in_the_decision_block(self):
+        on = run.render_config(self.TEMPLATE, self.VALUES, True)
+        decision = on[on.index("decision {") : on.index("}", on.index("decision {"))]
+        self.assertIn("decode_form_body on;", decision)
+
+    def test_the_run_label_tells_the_two_configurations_apart(self):
+        self.assertEqual(run.run_label("clef", False), "clef")
+        self.assertEqual(run.run_label("clef", True), "clef-decode")
+        self.assertEqual(run.run_label("jev", True), "jev-decode")
+
+
 class Numbers(unittest.TestCase):
     def test_to_float_and_to_int_read_log_strings(self):
         self.assertEqual(run.to_float("0.87"), 0.87)

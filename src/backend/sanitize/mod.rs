@@ -10,7 +10,7 @@ mod query;
 use http::{HeaderMap, Method};
 use serde::Serialize;
 
-use body::redact_body;
+use body::{decode_form, is_form_content_type, redact_body};
 use keys::sanitize_headers;
 use query::redact_query;
 
@@ -71,16 +71,49 @@ pub(crate) struct EventInput<'a> {
     pub(crate) redact_fields: &'a [String],
     /// Whether the content of a multipart file part is replaced (`redact_file_parts`).
     pub(crate) redact_file_parts: bool,
-    /// Maximum number of body bytes sent to the backend.
+    /// Whether a form body is percent-decoded before it is sent (`decode_form_body`).
+    pub(crate) decode_form_body: bool,
+    /// Maximum number of body bytes sent to the backend. With `decode_form_body`, the limit
+    /// applies to the decoded form text.
     pub(crate) inspect_body_bytes: usize,
+}
+
+/// How many times `inspect_body` a decoded form body is read: an escape of a one-byte
+/// character is three bytes long.
+const FORM_READ_FACTOR: usize = 3;
+
+/// The `Content-Type` of a request, when it is text.
+fn content_type(headers: &HeaderMap) -> Option<&str> {
+    headers
+        .get(http::header::CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+}
+
+/// Whether a form body is decoded for the backend: `decode_form_body` is on and the
+/// `Content-Type` names a form.
+fn decodes_form(content_type: Option<&str>, decode_form_body: bool) -> bool {
+    decode_form_body && is_form_content_type(content_type)
+}
+
+/// How many bytes of a request body are read for the decision.
+///
+/// It is `inspect_body`, except that a form body is read up to [`FORM_READ_FACTOR`] times
+/// as far when `decode_form_body` is on, so the decoded text can still fill `inspect_body`.
+pub(crate) fn body_read_limit(
+    headers: &HeaderMap,
+    inspect_body_bytes: usize,
+    decode_form_body: bool,
+) -> usize {
+    if decodes_form(content_type(headers), decode_form_body) {
+        inspect_body_bytes.saturating_mul(FORM_READ_FACTOR)
+    } else {
+        inspect_body_bytes
+    }
 }
 
 /// Builds the backend event, redacting credentials and truncating the body.
 pub(crate) fn build_event(input: &EventInput<'_>) -> DecisionEvent {
-    let content_type = input
-        .headers
-        .get(http::header::CONTENT_TYPE)
-        .and_then(|value| value.to_str().ok());
+    let content_type = content_type(input.headers);
     let redacted = redact_body(
         content_type,
         input.body,
@@ -88,7 +121,12 @@ pub(crate) fn build_event(input: &EventInput<'_>) -> DecisionEvent {
         input.redact_fields,
         input.redact_file_parts,
     );
-    let (body, cut) = truncate_utf8(redacted, input.inspect_body_bytes);
+    let readable = if decodes_form(content_type, input.decode_form_body) {
+        decode_form(&redacted)
+    } else {
+        redacted
+    };
+    let (body, cut) = truncate_utf8(readable, input.inspect_body_bytes);
     let body_truncated = cut || input.body_continues;
     DecisionEvent {
         event: Event {
@@ -183,6 +221,7 @@ mod tests {
             redact_headers: &[],
             redact_fields: &[],
             redact_file_parts: true,
+            decode_form_body: false,
             inspect_body_bytes: 0,
         });
         assert_eq!(
@@ -216,6 +255,7 @@ mod tests {
             redact_headers: &[],
             redact_fields: &[],
             redact_file_parts: true,
+            decode_form_body: false,
             inspect_body_bytes: 1024,
         });
         let json = serde_json::to_value(&event).unwrap_or(Value::Null);
@@ -250,6 +290,7 @@ mod tests {
             redact_headers: &[],
             redact_fields: &[],
             redact_file_parts,
+            decode_form_body: false,
             inspect_body_bytes: 1024,
         });
         let json = serde_json::to_value(&event).unwrap_or(Value::Null);
@@ -257,6 +298,202 @@ mod tests {
             .as_str()
             .unwrap_or_default();
         assert_eq!(body.contains("JFIF"), jfif_is_sent);
+    }
+
+    /// The body and `body_truncated` of the event that `build_event` makes for a request with
+    /// `content_type` and `body`.
+    fn body_event(
+        content_type: &'static str,
+        body: &[u8],
+        body_continues: bool,
+        decode_form_body: bool,
+        inspect_body_bytes: usize,
+        redact_fields: &[String],
+    ) -> (String, bool) {
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            http::header::CONTENT_TYPE,
+            HeaderValue::from_static(content_type),
+        );
+        let event = build_event(&EventInput {
+            method: &Method::POST,
+            path: "/post",
+            query: None,
+            headers: &headers,
+            body,
+            body_continues,
+            host: "example.com",
+            client_ip: "203.0.113.7",
+            redact_headers: &[],
+            redact_fields,
+            redact_file_parts: true,
+            decode_form_body,
+            inspect_body_bytes,
+        });
+        let json = serde_json::to_value(&event).unwrap_or(Value::Null);
+        (
+            json["event"]["untrusted"]["body"]
+                .as_str()
+                .unwrap_or_default()
+                .to_owned(),
+            json["event"]["meta"]["body_truncated"]
+                .as_bool()
+                .unwrap_or_default(),
+        )
+    }
+
+    const FORM: &str = "application/x-www-form-urlencoded";
+
+    #[test]
+    fn build_event_decodes_a_form_body_when_asked() {
+        let body = b"content=%E3%81%82%E3%81%84&q=a+b%26c";
+        assert_eq!(
+            body_event(FORM, body, false, true, 1024, &[]),
+            ("content=あい&q=a b%26c".to_owned(), false)
+        );
+    }
+
+    #[test]
+    fn build_event_keeps_a_form_body_encoded_by_default() {
+        let body = b"content=%E3%81%82%E3%81%84&q=a+b%26c";
+        assert_eq!(
+            body_event(FORM, body, false, false, 1024, &[]),
+            ("content=%E3%81%82%E3%81%84&q=a+b%26c".to_owned(), false)
+        );
+    }
+
+    #[test]
+    fn build_event_cuts_a_decoded_form_at_inspect_body_bytes() {
+        let fits = format!("t={}", "%E3%81%82".repeat(4));
+        assert_eq!(
+            body_event(FORM, fits.as_bytes(), false, true, 16, &[]),
+            ("t=ああああ".to_owned(), false),
+            "{} raw bytes decode to 14, which fit in 16",
+            fits.len()
+        );
+        let longer = format!("t={}", "%E3%81%82".repeat(6));
+        assert_eq!(
+            body_event(FORM, longer.as_bytes(), false, true, 16, &[]),
+            ("t=ああああ".to_owned(), true)
+        );
+    }
+
+    #[test]
+    fn build_event_cuts_an_encoded_form_at_inspect_body_bytes_when_not_decoding() {
+        let body = format!("t={}", "%E3%81%82".repeat(4));
+        assert_eq!(
+            body_event(FORM, body.as_bytes(), false, false, 16, &[]),
+            ("t=%E3%81%82%E3%8".to_owned(), true)
+        );
+    }
+
+    #[test]
+    fn build_event_marks_a_decoded_form_that_continues_as_truncated() {
+        assert_eq!(
+            body_event(FORM, b"t=%E3%81%82", true, true, 1024, &[]),
+            ("t=あ".to_owned(), true)
+        );
+    }
+
+    #[rstest]
+    #[case::json(
+        "application/json",
+        br#"{"a":"%E3%81%82+b"}"#,
+        r#"{"a":"%E3%81%82+b"}"#
+    )]
+    #[case::plain_text("text/plain", b"a=%E3%81%82+b", "a=%E3%81%82+b")]
+    #[case::multipart(
+        "multipart/form-data; boundary=BB",
+        b"--BB\r\nContent-Disposition: form-data; name=\"a\"\r\n\r\n%E3%81%82\r\n--BB--\r\n",
+        "--BB\r\nContent-Disposition: form-data; name=\"a\"\r\n\r\n%E3%81%82\r\n--BB--\r\n"
+    )]
+    fn build_event_does_not_decode_other_bodies(
+        #[case] content_type: &'static str,
+        #[case] body: &[u8],
+        #[case] expected: &str,
+    ) {
+        assert_eq!(
+            body_event(content_type, body, false, true, 1024, &[]),
+            (expected.to_owned(), false)
+        );
+    }
+
+    #[test]
+    fn build_event_decodes_a_form_with_a_content_type_parameter() {
+        assert_eq!(
+            body_event(
+                "Application/X-WWW-Form-Urlencoded; charset=UTF-8",
+                b"a=%E3%81%82",
+                false,
+                true,
+                1024,
+                &[]
+            ),
+            ("a=あ".to_owned(), false)
+        );
+    }
+
+    #[test]
+    fn build_event_decodes_a_form_whose_encoded_field_names_are_redacted() {
+        let fields = vec!["ticket".to_owned()];
+        let body = b"pass%77ord=hunter2&%74icket=T-1&q=%E3%81%82&token=a%26b";
+        let (text, _) = body_event(FORM, body, false, true, 1024, &fields);
+        assert_eq!(
+            text,
+            "password=[REDACTED]&ticket=[REDACTED]&q=あ&token=[REDACTED]"
+        );
+    }
+
+    #[test]
+    fn build_event_does_not_decode_the_query() {
+        let mut headers = HeaderMap::new();
+        headers.insert(http::header::CONTENT_TYPE, HeaderValue::from_static(FORM));
+        let event = build_event(&EventInput {
+            method: &Method::POST,
+            path: "/post",
+            query: Some("q=%E3%81%82"),
+            headers: &headers,
+            body: b"a=1",
+            body_continues: false,
+            host: "example.com",
+            client_ip: "203.0.113.7",
+            redact_headers: &[],
+            redact_fields: &[],
+            redact_file_parts: true,
+            decode_form_body: true,
+            inspect_body_bytes: 1024,
+        });
+        assert_eq!(event.event.untrusted.query.as_deref(), Some("q=%E3%81%82"));
+    }
+
+    #[rstest]
+    #[case::off_form(false, Some(FORM), 100, 100)]
+    #[case::on_form(true, Some(FORM), 100, 300)]
+    #[case::on_form_with_parameter(
+        true,
+        Some("application/x-www-form-urlencoded; charset=utf-8"),
+        100,
+        300
+    )]
+    #[case::on_form_in_capitals(true, Some("APPLICATION/X-WWW-FORM-URLENCODED"), 100, 300)]
+    #[case::on_json(true, Some("application/json"), 100, 100)]
+    #[case::on_multipart(true, Some("multipart/form-data; boundary=BB"), 100, 100)]
+    #[case::on_without_content_type(true, None, 100, 100)]
+    #[case::on_form_saturates(true, Some(FORM), usize::MAX, usize::MAX)]
+    fn body_read_limit_is_three_times_inspect_body_for_a_decoded_form(
+        #[case] decode_form_body: bool,
+        #[case] content_type: Option<&'static str>,
+        #[case] inspect_body_bytes: usize,
+        #[case] expected: usize,
+    ) {
+        let mut headers = HeaderMap::new();
+        if let Some(value) = content_type {
+            headers.insert(http::header::CONTENT_TYPE, HeaderValue::from_static(value));
+        }
+        assert_eq!(
+            body_read_limit(&headers, inspect_body_bytes, decode_form_body),
+            expected
+        );
     }
 
     #[test]
@@ -278,6 +515,7 @@ mod tests {
             redact_headers: &[],
             redact_fields: &[],
             redact_file_parts: true,
+            decode_form_body: false,
             inspect_body_bytes: 4,
         });
         let json = serde_json::to_value(&event).unwrap_or(Value::Null);
@@ -302,6 +540,7 @@ mod tests {
             redact_headers: &[],
             redact_fields: &[],
             redact_file_parts: true,
+            decode_form_body: false,
             inspect_body_bytes: 10,
         });
         let json = serde_json::to_value(&event).unwrap_or(Value::Null);
