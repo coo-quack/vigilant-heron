@@ -1,11 +1,20 @@
 name: Mutation testing
 
-# Weekly cargo-mutants run, split into 20 shards. Missed and timed-out mutants
-# are reported in the "Weekly mutation testing: findings" issue.
+# Monthly cargo-mutants run. The scheduled run tries only the lines changed since the
+# last clean run. The whole tree is tried when the workflow is started by hand with
+# scope "full", or when no clean run is found to start from. The mutants are split
+# into shards by count (at most 20). Missed and timed-out mutants are reported in the
+# "Monthly mutation testing: findings" issue.
 on:
   schedule:
-    - cron: '17 18 * * 0' # Sunday 18:17 UTC = Monday 03:17 JST
+    - cron: '17 18 1 * *' # The 1st at 18:17 UTC = the 2nd at 03:17 JST
   workflow_dispatch:
+    inputs:
+      scope:
+        description: 'changes: the lines changed since the last clean run. full: the whole tree.'
+        type: choice
+        options: [changes, full]
+        default: changes
 
 permissions: {}
 
@@ -23,9 +32,93 @@ env:
   CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER: prlimit --as=3221225472 --fsize=1073741824 --
 
 jobs:
+  # Decides what to try and how many shards that takes, so the other jobs do not start
+  # when there is nothing to try.
+  # The base of "changes" is the newest commit of a successful run of this workflow that
+  # is an ancestor of HEAD. A run that succeeded has tried everything up to its commit:
+  # the whole tree if it was a full run, or the changes since its own base, which was
+  # itself a successful run. A run that missed a mutant, timed out or failed ends as a
+  # failure, so it is never a base, and the next run tries the same lines again.
+  plan:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      scope: ${{ steps.plan.outputs.scope }}
+      base: ${{ steps.plan.outputs.base }}
+      count: ${{ steps.plan.outputs.count }}
+      shard_total: ${{ steps.plan.outputs.shard_total }}
+      shards: ${{ steps.plan.outputs.shards }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The whole history: the base is found by ancestry, and the diff is made from it.
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cargo/bin/cargo-mutants
+          key: cargo-mutants-${{ runner.os }}-${{ env.CARGO_MUTANTS_VERSION }}
+      - run: command -v cargo-mutants || cargo install --locked cargo-mutants --version "$CARGO_MUTANTS_VERSION"
+      - id: plan
+        env:
+          SCOPE_INPUT: ${{ inputs.scope }}
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          # 60 mutants per shard, each an incremental build and a test run, until that
+          # takes more than 20 shards: GitHub runs at most 20 jobs at a time on this
+          # plan, so more shards than that only wait in line.
+          MUTANTS_PER_SHARD: 60
+          MAX_SHARDS: 20
+        run: |
+          set -euo pipefail
+          scope="${SCOPE_INPUT:-changes}"
+          base=""
+          if [ "$scope" = changes ]; then
+            shas=$(gh run list --workflow mutants.yml --status success --limit 30 --json headSha --jq '.[].headSha')
+            for sha in $shas; do
+              # A commit that is not in this clone makes git fail, which is the same as not an ancestor.
+              if git merge-base --is-ancestor "$sha" HEAD 2>/dev/null; then
+                base=$sha
+                break
+              fi
+            done
+            if [ -z "$base" ]; then
+              echo "No successful run of this workflow is an ancestor of HEAD, so the whole tree is tried."
+              scope=full
+            fi
+          fi
+          if [ "$scope" = changes ]; then
+            git diff "$base" HEAD > "$RUNNER_TEMP/changes.diff"
+            count=$(cargo mutants --list --in-diff "$RUNNER_TEMP/changes.diff" | wc -l | tr -d ' ')
+          else
+            count=$(cargo mutants --list | wc -l | tr -d ' ')
+          fi
+          total=$(( (count + MUTANTS_PER_SHARD - 1) / MUTANTS_PER_SHARD ))
+          if [ "$total" -gt "$MAX_SHARDS" ]; then
+            total=$MAX_SHARDS
+          fi
+          shards=$(jq -nc --argjson n "$total" '[range($n)]')
+          {
+            echo "scope=$scope"
+            echo "base=$base"
+            echo "count=$count"
+            echo "shard_total=$total"
+            echo "shards=$shards"
+          } >> "$GITHUB_OUTPUT"
+          {
+            echo "- Scope: $scope"
+            echo "- Base: ${base:-none}"
+            echo "- Mutants: $count"
+            echo "- Shards: $total"
+          } >> "$GITHUB_STEP_SUMMARY"
+
   # cargo-mutants runs with --baseline=skip, so the unmutated tests run here first,
   # with the same test runner and profile that cargo-mutants uses (.cargo/mutants.toml).
   baseline:
+    needs: plan
+    if: needs.plan.outputs.count != '0'
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -48,21 +141,26 @@ jobs:
       - run: cargo nextest run --workspace --locked --profile mutants --cargo-profile mutants
 
   mutants:
-    needs: baseline
+    needs: [plan, baseline]
+    if: needs.plan.outputs.count != '0'
     runs-on: ubuntu-latest
-    # About 120 mutants per shard, each an incremental build and a test run. GitHub runs at
-    # most 20 jobs at a time on this plan, so more shards than that only wait in line;
-    # round-robin sharding keeps the slow mutants of one file from landing in one shard.
+    # The plan job sets the number of shards from the number of mutants: about 60 per
+    # shard, at most 20 shards, so a full run of about 2,500 mutants has about 125 in
+    # each. Each mutant is an incremental build and a test run. GitHub runs at most 20
+    # jobs at a time on this plan, so more shards than that only wait in line; round-robin
+    # sharding keeps the slow mutants of one file from landing in one shard.
     timeout-minutes: 350
     strategy:
       fail-fast: false
       matrix:
-        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19]
+        shard: ${{ fromJSON(needs.plan.outputs.shards) }}
     permissions:
       contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          # The whole history, for the diff from the base.
+          fetch-depth: 0
           persist-credentials: false
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -81,6 +179,13 @@ jobs:
           path: ~/.cargo/bin/cargo-nextest
           key: cargo-nextest-${{ runner.os }}-${{ env.CARGO_NEXTEST_VERSION }}
       - run: command -v cargo-nextest || cargo install --locked cargo-nextest --version "$CARGO_NEXTEST_VERSION"
+      # The diff is made again here, from the base the plan job chose, so every shard
+      # counts the same mutants and the shard numbers divide them the same way.
+      - name: Make the diff of the changes
+        if: needs.plan.outputs.scope == 'changes'
+        env:
+          BASE: ${{ needs.plan.outputs.base }}
+        run: git diff "$BASE" HEAD > "$RUNNER_TEMP/changes.diff"
       # A non-zero exit code is recorded, not raised here, so the upload step still runs.
       # With --baseline=skip there is no measured test time to scale, so the test
       # timeout is fixed at 300 s (one full test run takes about 60 s on a laptop).
@@ -88,8 +193,16 @@ jobs:
       # "mutants" profile in .config/nextest.toml), so one test that never returns
       # does not hold the mutant until the 300 s limit.
       - id: run
+        env:
+          SHARD: ${{ matrix.shard }}
+          SHARD_TOTAL: ${{ needs.plan.outputs.shard_total }}
+          SCOPE: ${{ needs.plan.outputs.scope }}
         run: |
-          cargo mutants --no-shuffle --shard ${{ matrix.shard }}/20 --sharding round-robin --baseline=skip --timeout 300 --cargo-arg=--locked --in-place --output mutants-out-${{ matrix.shard }} || echo "status=$?" >> "$GITHUB_OUTPUT"
+          args=()
+          if [ "$SCOPE" = changes ]; then
+            args+=(--in-diff "$RUNNER_TEMP/changes.diff")
+          fi
+          cargo mutants --no-shuffle --shard "$SHARD/$SHARD_TOTAL" --sharding round-robin --baseline=skip --timeout 300 --cargo-arg=--locked --in-place --output "mutants-out-$SHARD" "${args[@]}" || echo "status=$?" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
@@ -105,7 +218,7 @@ jobs:
           exit 1
 
   report:
-    needs: mutants
+    needs: [plan, mutants]
     if: always()
     runs-on: ubuntu-latest
     permissions:
@@ -114,7 +227,11 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
+      PLAN_RESULT: ${{ needs.plan.result }}
       MUTANTS_RESULT: ${{ needs.mutants.result }}
+      SCOPE: ${{ needs.plan.outputs.scope }}
+      BASE: ${{ needs.plan.outputs.base }}
+      PLAN_COUNT: ${{ needs.plan.outputs.count }}
       RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -134,16 +251,30 @@ jobs:
           timeouts=$(wc -l < "$RUNNER_TEMP/report/timeout.txt" | tr -d ' ')
           echo "MISSED_COUNT=$missed" >> "$GITHUB_ENV"
           echo "TIMEOUT_COUNT=$timeouts" >> "$GITHUB_ENV"
+          # The mutants job is skipped, not successful, when there was nothing to try.
+          # It is also skipped when the baseline job failed, and then the run is not clean.
+          if [ "$PLAN_RESULT" = success ] && { [ "$MUTANTS_RESULT" = success ] || { [ "$MUTANTS_RESULT" = skipped ] && [ "$PLAN_COUNT" = 0 ]; }; }; then
+            echo "RUN_CLEAN=true" >> "$GITHUB_ENV"
+          else
+            echo "RUN_CLEAN=false" >> "$GITHUB_ENV"
+          fi
+      # A run on another branch or on a tag says nothing about the default branch, where
+      # the findings are, so only a run on the default branch closes the issue.
       - name: Close the findings issue when the run is clean
-        if: env.MISSED_COUNT == '0' && env.TIMEOUT_COUNT == '0' && env.MUTANTS_RESULT == 'success'
+        if: env.MISSED_COUNT == '0' && env.TIMEOUT_COUNT == '0' && env.RUN_CLEAN == 'true'
         run: |
           set -euo pipefail
-          num=$(gh issue list --state open --limit 200 --json number,title --jq '.[] | select(.title == "Weekly mutation testing: findings") | .number' | head -n 1)
+          default_branch=$(gh api "repos/$GH_REPO" --jq '.default_branch')
+          if [ "$GITHUB_REF_NAME" != "$default_branch" ]; then
+            echo "This run is on $GITHUB_REF_NAME, not on $default_branch: the findings issue is left as it is."
+            exit 0
+          fi
+          num=$(gh issue list --state open --limit 200 --json number,title --jq '.[] | select(.title == "Monthly mutation testing: findings") | .number' | head -n 1)
           if [ -n "$num" ]; then
             gh issue close "$num" --comment "Resolved in run $RUN_URL"
           fi
       - name: Open or update the findings issue
-        if: env.MISSED_COUNT != '0' || env.TIMEOUT_COUNT != '0' || env.MUTANTS_RESULT != 'success'
+        if: env.MISSED_COUNT != '0' || env.TIMEOUT_COUNT != '0' || env.RUN_CLEAN != 'true'
         run: |
           set -euo pipefail
           body="$RUNNER_TEMP/report/body.md"
@@ -151,9 +282,15 @@ jobs:
           cat "$RUNNER_TEMP/report/missed.txt" "$RUNNER_TEMP/report/timeout.txt" > "$lines"
           head -c 60000 "$lines" > "$RUNNER_TEMP/report/lines-cut.txt"
           {
-            echo "Weekly mutation testing found a problem."
+            echo "Monthly mutation testing found a problem."
             echo
             echo "- Run: $RUN_URL"
+            case "$SCOPE" in
+              full) echo "- Scope: the whole tree ($PLAN_COUNT mutants)" ;;
+              changes) echo "- Scope: the lines changed since ${BASE:0:12} ($PLAN_COUNT mutants)" ;;
+              *) echo "- Scope: unknown, the plan job result is $PLAN_RESULT" ;;
+            esac
+            echo "- Plan job result: $PLAN_RESULT"
             echo "- Mutants job result: $MUTANTS_RESULT"
             echo "- Missed mutants: $MISSED_COUNT"
             echo "- Timed-out mutants: $TIMEOUT_COUNT"
@@ -172,10 +309,10 @@ jobs:
             echo
             echo "The full output (missed.txt, timeout.txt, caught.txt, outcomes.json and logs) is in the mutants-* artifacts of this run."
           } > "$body"
-          num=$(gh issue list --state open --limit 200 --json number,title --jq '.[] | select(.title == "Weekly mutation testing: findings") | .number' | head -n 1)
+          num=$(gh issue list --state open --limit 200 --json number,title --jq '.[] | select(.title == "Monthly mutation testing: findings") | .number' | head -n 1)
           if [ -n "$num" ]; then
             gh issue comment "$num" --body-file "$body"
           else
-            gh label create mutation-testing --color FBCA04 --description "Weekly cargo-mutants findings" || true
-            gh issue create --title "Weekly mutation testing: findings" --label mutation-testing --body-file "$body"
+            gh label create mutation-testing --color FBCA04 --description "Monthly cargo-mutants findings" || true
+            gh issue create --title "Monthly mutation testing: findings" --label mutation-testing --body-file "$body"
           fi
