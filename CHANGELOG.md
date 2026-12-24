@@ -1,5 +1,15 @@
 # Changelog
 
+## v0.6.1 (2026-12-24)
+
+This release only updates dependencies. The router's own code is unchanged.
+
+- Changed: the release binaries and the image use tokio 1.55.0 (#257), rustix 1.1.7
+  (#258), thiserror 2.0.23 (#260), and httpdate 1.0.4, libc 0.2.192, smallvec 1.16.7 and
+  tracing-serde 0.2.1 from the lock file maintenance (#256).
+- Build and CI: the Rust build image digest (#255, #259) and the rest of the lock file
+  maintenance (#256) get updates.
+
 ## v0.6.0 (2026-12-20)
 
 With the defaults the router behaves as it did in v0.5.8. The new directive is off until
