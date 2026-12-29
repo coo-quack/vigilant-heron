@@ -388,6 +388,11 @@ fn test_request_names_the_lists_and_the_one_that_refuses() -> TestResult {
         shadow.contains("(shadow mode: would have been blocked with 403 by blocklist drop)"),
         "{shadow}"
     );
+    let denied = report("203.0.113.200", "own-access.test")?;
+    assert!(
+        denied.contains("result: blocked with 403 by the access list\n"),
+        "{denied}"
+    );
     let unlisted = report("192.0.4.1", "enforce.test")?;
     assert!(unlisted.contains("blocklists: no match\n"), "{unlisted}");
     Ok(())
