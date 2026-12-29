@@ -1,5 +1,12 @@
 # Changelog
 
+## v0.7.1 (2026-12-29)
+
+This release only updates a development tool. The router's own code and its dependencies
+are unchanged.
+
+- Build and CI: jscpd 5.5.0 (#272).
+
 ## v0.7.0 (2026-12-29)
 
 Without the new `blocklist` directive the router behaves as it did in v0.6.1, except that
