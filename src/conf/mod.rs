@@ -22,8 +22,8 @@ use std::sync::Arc;
 
 pub(crate) use parser::Directive;
 pub(crate) use value::{
-    block, invalid, invalid_at_top, once, one_arg, parse_bool, parse_number, parse_positive_time,
-    parse_size, parse_time,
+    MAX_NAME_BYTES, block, invalid, invalid_at_top, is_name, once, one_arg, parse_bool,
+    parse_number, parse_positive_time, parse_size, parse_time, path_beside,
 };
 
 use crate::error::ConfigError;

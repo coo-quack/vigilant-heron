@@ -197,6 +197,73 @@ async fn a_broken_file_keeps_the_previous_configuration() -> TestResult {
     running.stop().await
 }
 
+/// The status a client at 192.0.2.1 gets, by way of the trusted loopback peer.
+async fn listed_client_status(base: &str) -> Result<StatusCode, BoxError> {
+    let headers = [("x-real-ip", "192.0.2.1")];
+    let reply = send(
+        base,
+        Method::GET,
+        "/",
+        "example.com",
+        &headers,
+        Bytes::new(),
+    )
+    .await?;
+    Ok(reply.status)
+}
+
+#[tokio::test]
+async fn a_reload_reads_a_new_blocklist_and_keeps_the_old_one_when_the_file_is_not_usable()
+-> TestResult {
+    let upstream = Upstream::start().await?;
+    let stub = StubDecider::start().await?;
+    let file = temp_file("blocklist.conf")?;
+    let list = temp_file("blocklist.txt")?;
+    write(&list, "198.51.100.1\n")?;
+    let text = |status: u16| {
+        config(&stub.decide_url(), &upstream.url(), status, "").replace(
+            "default_status",
+            "real_ip_from 127.0.0.1;\nblocklist sample blocklist.txt;\ndefault_status",
+        )
+    };
+    write(&file, &text(421))?;
+    let running = Running::start(&file).await?;
+    assert_eq!(listed_client_status(&running.base).await?, StatusCode::OK);
+
+    // The changed default_status shows when a reload has been applied.
+    write(&list, "192.0.2.0/24\n")?;
+    write(&file, &text(404))?;
+    assert_eq!(listed_client_status(&running.base).await?, StatusCode::OK);
+    running.request_reload().await?;
+    wait_for_status(&running.base, StatusCode::NOT_FOUND).await?;
+    assert_eq!(
+        listed_client_status(&running.base).await?,
+        StatusCode::FORBIDDEN
+    );
+
+    write(&file, &text(410))?;
+    for unusable in [
+        "",
+        "# no entries\n",
+        "<html>503</html>\n",
+        "192.0.2.1\n192.",
+    ] {
+        write(&list, unusable)?;
+        running.request_reload().await?;
+        wait_until_reload_taken(&running).await?;
+        assert_eq!(
+            unknown_host_status(&running.base).await?,
+            StatusCode::NOT_FOUND
+        );
+        assert_eq!(
+            listed_client_status(&running.base).await?,
+            StatusCode::FORBIDDEN,
+            "{unusable:?} replaced the list"
+        );
+    }
+    running.stop().await
+}
+
 #[tokio::test]
 async fn a_zone_with_the_same_name_and_size_keeps_its_counts() -> TestResult {
     let upstream = Upstream::start().await?;

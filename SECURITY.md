@@ -110,7 +110,7 @@ orderly response to such clients.
 
 ## Access list and rules
 
-The access list, the `deny_path` entries and the rules are decided before the
+The access list, the blocklists, the `deny_path` entries and the rules are decided before the
 decision model, in the order the README gives. They never send data anywhere.
 
 - A model answer cannot turn an access-list refusal, a `deny_path` match or a
@@ -119,6 +119,11 @@ decision model, in the order the README gives. They never send data anywhere.
 - The access list uses the client address chosen by the realip settings. That
   address is believed only from a peer listed in `real_ip_from`, so a client
   that is not a trusted proxy cannot pick its own address with a header.
+- A blocklist uses the same client address. Whoever publishes a list decides which
+  clients it refuses, so an address that must always get in needs an `allow` line.
+  The router does not download lists. A line that is not an address or a network, or
+  networks that cover every IPv4 or every IPv6 address, make the file unusable as a
+  whole. The error names the line, when one line is at fault, and not its text.
 - Rules match the normalized request: the path is read in six ways (decoded,
   with `;` parameters cut, with `\` as `/`, and the raw path with encoded
   separators kept), the query and bodies are decoded at most twice, and NUL bytes
@@ -255,7 +260,7 @@ failure and on the site settings:
   `action`.
 - `fail_closed_path` always blocks a failure on a matching path, whatever the
   group or setting.
-- Deterministic rules (the access list, `deny_path` and block rules) are decided
+- Deterministic rules (the access list, the blocklists, `deny_path` and block rules) are decided
   before the backend is called. The failure settings do not affect them, so a
   rule block stays a block when the backend rate-limits, errors, is unreachable or
   is saturated. Shadow mode still forwards every request, rules included.

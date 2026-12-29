@@ -4,7 +4,7 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 [![Docs](https://img.shields.io/badge/docs-coo--quack.github.io-blue.svg)](https://coo-quack.github.io/vigilant-heron/)
 
-vigilant-heron is a reverse-proxy router. It sits between your edge (nginx or Cloudflare) and your site, and it checks each web request before the request reaches the site. Obvious attacks are blocked by fixed rules. Anything less obvious is sent to a decision model, which returns scores for the request. The router then blocks, redirects, or forwards the request.
+vigilant-heron is a reverse-proxy router. It sits between your edge (nginx or Cloudflare) and your site, and it checks each web request before the request reaches the site. Obvious attacks are blocked by fixed rules, and clients on an IP blocklist you load, such as [IPsum](https://github.com/stamparm/ipsum), can be refused before the request body is read. Anything less obvious is sent to a decision model, which returns scores for the request. The router then blocks, redirects, or forwards the request.
 
 Use it when you want a second screen in front of an application, with its own logs, its own limits, and a choice of model.
 
@@ -141,15 +141,30 @@ The router finds its configuration in this order: `-c`, then the `VIGILANT_HERON
 1. **Limits.** A client that sends too many requests is refused with its status code (`limit_req`, `limit_conn`).
 2. **Host check.** A `Host` header with characters that cannot be a host name gets 400.
 3. **Access list.** A denied client address gets 403.
-4. **Fixed rules.** Built-in and user rules block known attack patterns without asking the model. Skip rules let known-safe requests through. A fixed rule decides the request, and the model cannot change that decision.
-5. **Static files.** Plain requests for images, CSS and JavaScript go straight to the site. The router does not ask the model about them.
+4. **Blocklists.** A client address on a list you load, such as a public list of attacking addresses, gets 403, or only a note in the log (`blocklist`).
+5. **Fixed rules.** Built-in and user rules block known attack patterns without asking the model. Skip rules let known-safe requests through. A fixed rule decides the request, and the model cannot change that decision.
+6. **Static files.** Plain requests for images, CSS and JavaScript go straight to the site. The router does not ask the model about them.
 
 Built-in virtual patches for specific CVEs are off by default. Turn one on for a site with `enable_rule`. See [Built-in rules](docs/builtin-rules.md) and [From CVE advisories to rules](docs/cve-rules.md).
-6. **Model.** The router sends a redacted copy of the request to the model. Cookies and authorization headers are removed, and the body is cut to its first 8 KiB by default. The model returns two scores. A score at or above its threshold blocks the request with 403, or redirects it.
-7. **Model failure.** If the model does not answer in time, or answers badly, `on_decision_error` decides. The default is to let the request through. You can set it to block instead.
-8. **Forward.** The request goes to the upstream, and the router writes one access line.
+7. **Model.** The router sends a redacted copy of the request to the model. Cookies and authorization headers are removed, and the body is cut to its first 8 KiB by default. The model returns two scores. A score at or above its threshold blocks the request with 403, or redirects it.
+8. **Model failure.** If the model does not answer in time, or answers badly, `on_decision_error` decides. The default is to let the request through. You can set it to block instead.
+9. **Forward.** The request goes to the upstream, and the router writes one access line.
 
-In shadow mode, steps 1 to 6 still run and are logged, but every request is forwarded.
+In shadow mode, steps 1 to 7 still run and are logged, but every request is forwarded.
+
+## IP blocklists
+
+The router works with published lists of attacking addresses, and with a list of your own. Each list has a name and a mode:
+
+```nginx
+blocklist ipsum /var/lib/vigilant-heron/ipsum.txt min_score=3 mode=shadow;  # only log
+blocklist own   /etc/vigilant-heron/blocked.txt   mode=enforce;             # refuse with 403
+```
+
+- The file has one address or network on each line, with an optional score. [IPsum](https://github.com/stamparm/ipsum), a list that is updated every day, can be used as it is published.
+- The access log names the lists that hold a client, so you can see what a list would block before you enforce it.
+- A client that the access list allows by its address or network is exempt from every list.
+- The router does not download lists. [Blocklists](docs/rules.md#blocklists) has a script that fetches a list, checks it and reloads the router.
 
 ## Documentation
 
@@ -163,7 +178,7 @@ The full documentation is published at <https://coo-quack.github.io/vigilant-her
 - [Configuration](docs/configuration.md): every directive, with its default and context
 - [How it works](docs/how-it-works.md): the request path in detail, shadow mode, failure behavior
 - [Decision backends](docs/decision-backends.md): Jev, Clef, Strands Decider, and the JSON protocol for your own model
-- [Rules](docs/rules.md) and [built-in rules](docs/builtin-rules.md): access list, rule syntax, the built-in signatures
+- [Rules](docs/rules.md) and [built-in rules](docs/builtin-rules.md): access list, blocklists, rule syntax, the built-in signatures
 - [Limits](docs/limits.md) and [timeouts](docs/timeouts.md): request-rate and connection limits, timers
 - [Logging](docs/logging.md): access and error logs, log formats, variables
 - [Security](docs/security.md): what leaves the router, and what the router can and cannot stop

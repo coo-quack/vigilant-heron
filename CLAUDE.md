@@ -39,7 +39,7 @@ src/
   command/pidfile.rs # PID file: written after bind (atomic rename), removed on drop
   command/request_url.rs # test-request --url: builds the raw request from a URL, --host, --method and --header
   lib.rs         # Public API: Config, ConfigError, serve, install_error_log
-  conf/          # Configuration language: lexer, parser, includes (globs, depth, cycles); value.rs (helpers the directive parsers share: errors with file:line, arguments and blocks, single-use check, times, sizes, numbers, on/off)
+  conf/          # Configuration language: lexer, parser, includes (globs, depth, cycles); value.rs (helpers the directive parsers share: errors with file:line, arguments and blocks, single-use check, names, paths beside the file, times, sizes, numbers, on/off)
   config/        # Directive tree -> validated Config; every error names file:line. mod.rs (types, load, -T dump), names.rs, value.rs (parsers of single directives' values), top.rs (build: the top-level directives and the checks across sites and rules), decision.rs, site.rs, logs.rs (log directives)
   realip.rs      # Client address from real_ip_from / real_ip_header / real_ip_recursive
   logging/       # The log writers (mod.rs)
@@ -48,6 +48,7 @@ src/
   router.rs      # Host normalization and site lookup: exact, leading and trailing wildcards, ~regex, default_server
   block.rs       # block_status (4xx/5xx or 444) and block_page (HTML, 64 KiB, read at load), per level
   access.rs      # Access list: allow/deny by client address, checked in order (nginx semantics)
+  blocklist.rs   # Blocklists: files of published addresses read at load, range lookup, enforce or shadow per list
   limits/        # limit_req / limit_conn, runs first: directives (config), location selection (location), zones with the leaky bucket and connection counts (state), screening (screen)
   rules/         # Rules: types (mod.rs), parse.rs (rule block parser, id registry), builtin.rs (builtin.conf), site.rs (site lists, switches), matching.rs (matching, normalization)
   rules/tests/   # Unit tests by section: parser.rs, builtin.rs (examples table), matching.rs (with proptests), opt_in.rs; shared helpers in mod.rs
@@ -83,6 +84,7 @@ tests/
   failures.rs    # Failure settings, rule-first guarantee, queued requests with one slot
   limits.rs      # Timers, header limits, body limit and upstream timeouts, with short timers
   logging.rs     # Access-log lines: fields, request id, causes, formats, access_log off
+  blocklists.rs  # blocklist: enforce and shadow lists, exemptions, log fields, agreement of test-request with the router
   rules.rs       # Access list and rule decisions in-process: order, shadow mode, logging, backend failures
   wordpress_rules.rs # The optional WordPress rule files: each rule's matches and near misses, block precedence, the -t test
   clef_live.rs   # Ignored; calls Cloudflare Workers AI, never run in CI
@@ -95,7 +97,7 @@ tests/
   cli.rs         # The binary: -h, -v, -t and -T, -s signals (reload, reopen, stop, quit), start, stop and restart, the startup log
   headers.rs     # proxy_set_header: variables, removal, inheritance, location replacement
   websocket.rs   # proxy_websocket tunnels against an in-process echo upstream; no tunnel when a raw-socket upstream answers 101 to a request that may not upgrade
-  reload.rs      # serve_reloadable: valid, broken, zone state kept or reset, in-flight requests finish
+  reload.rs      # serve_reloadable: valid, broken, blocklist files, zone state kept or reset, in-flight requests finish
   request_check.rs # test-request agrees with the running router on outcome, reason and rule id
   skip_suggest.rs # suggest-skip-rules: learns skip-rule candidates from a json access log under fixed thresholds
   e2e.rs         # Ignored by default; run by scripts/e2e.sh
@@ -161,7 +163,7 @@ README.md, CHANGELOG.md, CONTRIBUTING.md, SECURITY.md # Project documents
   unchanged.
 - A model verdict can only add blocks: rule blocks are decided before the
   backend is called, and nothing turns a rule block into an allow.
-- The access list runs first, before the body is read. A skip rule never
+- The access list runs first and the blocklists next, before the body is read. A skip rule never
   lets through a request that a block rule matches. Built-in rules are rules.
 - Every deterministic rule runs before the decision backend and is unaffected
   by `on_rate_limit` and `on_decision_error`. New rule types must follow this

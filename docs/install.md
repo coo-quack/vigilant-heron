@@ -179,7 +179,7 @@ real_ip_header X-Real-IP;
 real_ip_recursive off;
 ```
 
-Without `real_ip_from`, the router sees nginx as the client. Then the access list, the limits and the logs all see one address.
+Without `real_ip_from`, the router sees nginx as the client. Then the access list, the blocklists, the limits and the logs all see one address.
 
 ### Cloudflare in front
 

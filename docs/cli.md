@@ -19,7 +19,7 @@ follow nginx's, so `-t`, `-T` and `-s` do what they do in nginx.
 | `restart` | Check the configuration, then stop and start the background router. |
 | `test-request <file>` | Report what the router would do with one raw HTTP request, without calling the decision backend. See [Check a request with test-request](#check-a-request-with-test-request). |
 | `test-request --url <url>` | The same, for a request built from a URL, with `--host`, `--method` and `--header`. See [Check a URL with test-request](#check-a-url-with-test-request). |
-| `--client <address>` | The client address that `test-request` uses for the access list. The default is `127.0.0.1`. |
+| `--client <address>` | The client address that `test-request` uses for the access list and the blocklists. The default is `127.0.0.1`. |
 | `suggest-skip-rules <file>` | Suggest skip rules from a `json` access log, for review. Nothing is applied. See [Learn skip rules from the access log](#learn-skip-rules-from-the-access-log). |
 | `--site`, `--min-judged`, `--min-clients`, `--min-days`, `--max-attack`, `--max-ai-instruction` | Filter and thresholds of `suggest-skip-rules`. |
 | `shadow-report <file>...` | Summarize json access logs from a shadow trial, to read before you switch to enforce. Nothing is applied. See [Summarize a shadow log](#summarize-a-shadow-log). |
@@ -232,8 +232,10 @@ decisions:
 1. The Host picks the site. An invalid Host is refused with 400, and a Host that
    matches no site gets `default_status`.
 2. The access list, for the client address given by `--client`.
-3. `client_max_body_size`, for a body that is too large.
-4. `deny_path`, then block rules, then skip rules, then the static asset skip.
+3. The blocklists, for the same address. The `blocklists:` line names each list that
+   holds it. The line is left out when the configuration has no `blocklist`.
+4. `client_max_body_size`, for a body that is too large.
+5. `deny_path`, then block rules, then skip rules, then the static asset skip.
 
 In a shadow site, the report says what would have happened, and that the request
 would be forwarded. The limits (`limit_req` and `limit_conn`) depend on the requests
@@ -374,12 +376,13 @@ the file.
 The report has six parts, in this order.
 
 - **Overview**: the files and lines read, the time range, and the counts of lines
-  by `reason` and of decision errors by cause.
+  by `reason` and of decision errors by cause. When a client was on a
+  [blocklist](/rules#blocklists), the lines of each list are counted too.
 - **Per day**: one line for each UTC day, with the lines, the backend calls, the
   skips, the blocked or redirected lines, the decision errors and the timeouts.
 - **Blocked or redirected lines**: one line each, with the time, the client, the
-  method, the path, the query shape, the rule or the category, and the attack
-  score. At most 50 are listed. The count of the rest is given.
+  method, the path, the query shape, the rule, the category or the blocklist, and the
+  attack score. At most 50 are listed. The count of the rest is given.
 - **client_busy bursts**: a minute in which one client has 5 or more `client_busy`
   lines, with its three most used paths.
 - **Backend per hour**: each UTC hour with backend calls, with the calls, the

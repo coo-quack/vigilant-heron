@@ -1,8 +1,9 @@
 # Rules
 
-Two deterministic checks run before the decision backend: an access list by
-client address, and rules that match the request. Both use nginx syntax, and both
-can be written at the top level or inside a `site`.
+Three deterministic checks run before the decision backend: an access list by
+client address, blocklists read from files, and rules that match the request. The
+access list and the rules use nginx syntax, and both can be written at the top level or
+inside a `site`. A `blocklist` is written at the top level only.
 
 ## Write your own rule
 
@@ -75,6 +76,127 @@ site admin.example.com {
     deny all;
 }
 ```
+
+## Blocklists
+
+```nginx
+blocklist <name> <file> [min_score=<n>] [mode=enforce|shadow];
+```
+
+A blocklist is a file of client addresses to refuse: a list that another party
+publishes, such as the addresses seen in recent attacks, or one of your own. The router reads the file when the configuration
+loads. It never downloads a list itself, so a scheduled job has to fetch the file and
+reload the router. See [Keep a blocklist up to date](#keep-a-blocklist-up-to-date).
+
+```nginx
+blocklist ipsum /var/lib/vigilant-heron/ipsum.txt min_score=3 mode=shadow;
+blocklist own   /etc/vigilant-heron/blocked.txt   mode=enforce;
+```
+
+- **`mode=enforce`** (the default) refuses a listed client with 403 and reason
+  `blocklist`. The body is not read and the backend is not called. As with the access
+  list, the site's `action`, `block_status` and `block_page` do not apply.
+- **`mode=shadow`** does not change what happens to the request. The log line gets the
+  name of the list, and every later check still runs.
+
+On a site in [shadow mode](/how-it-works#shadow-mode), a client on an `enforce` list is
+forwarded, and the log records `would_have=block`. A client on an `enforce` list whose
+`Host` matches no site gets 403.
+
+The lists apply to every site. The number of entries hardly changes the time of a
+request, because a lookup is a binary search.
+
+### File format
+
+The file has one address or network on each line, IPv4 or IPv6. A whole number may
+follow it, separated by spaces or tabs: the score of the entry, such as the number of
+sources that report the address. `#` and `;` start a comment.
+
+[IPsum](https://github.com/stamparm/ipsum) can be used as it is published. It is
+updated every day, and its score is the number of public lists that hold the address.
+
+`min_score=<n>` keeps only the entries with a score of `<n>` or more. Every line then
+needs a score. Without it, all entries are used and the scores are ignored.
+
+The configuration does not load when the file cannot be read, is larger than 16 MiB,
+has a line that is not an address or a network, covers every IPv4 or every IPv6 address
+with one network (such as `0.0.0.0/0`) or with several, or leaves no entry to block.
+After a reload with such a file, the router keeps the previous configuration and the
+previous lists. A start with such a file fails, so replace a list only after you have
+checked the new one.
+
+### Exempt a client
+
+A client that the access list allows by its address or network is on no blocklist, and
+its log line has no list name. Allow your own addresses and those of your monitoring,
+in case a list ever holds them:
+
+```nginx
+allow 203.0.113.10;
+```
+
+The access list in effect decides. A site with `allow` or `deny` lines of its own does
+not see the top-level ones, so repeat the exemption there. `allow all` names no client
+and exempts nobody.
+
+### Start in shadow mode
+
+A public list can hold an address that your visitors share, such as the exit of a mobile
+network or an office, and some lists hold private networks such as `10.0.0.0/8`.
+Start with `mode=shadow`, and read the log for some days before you enforce the list:
+
+```console
+$ jq -r 'select(.blocklist != "") | [.client_ip, .blocklist, .reason, .path] | @tsv' /var/log/vigilant-heron/access.json
+```
+
+Behind nginx or a CDN, set [`real_ip_from`](/configuration#real-ip-from) first. Without
+it the router compares the address of the proxy with the lists, not that of the client.
+
+### Keep a blocklist up to date
+
+This script downloads a list, replaces the file only when the configuration still
+loads with it, and reloads the router. Save it as `/usr/local/sbin/update-blocklists`.
+For another list, add an `update` line, after you have checked the terms of use of the
+list.
+
+```sh
+#!/bin/sh
+set -eu
+umask 022
+PATH=/usr/local/bin:/usr/bin:/bin
+dir=/var/lib/vigilant-heron
+conf=/etc/vigilant-heron/vigilant-heron.conf
+failed=0
+
+# update <file> <fewest entries expected> <url>
+update() {
+    list="$dir/$1"
+    if ! curl -fsS --proto '=https' --max-time 60 \
+        --max-filesize 16777216 -o "$list.new" "$3" ||
+        [ "$(grep -c '^[0-9a-fA-F]' "$list.new")" -lt "$2" ]; then
+        echo "$1: the download failed or is too short; keeping the old list" >&2
+        failed=1
+        return
+    fi
+    if [ -f "$list" ]; then cp -p "$list" "$list.old"; fi
+    mv "$list.new" "$list"
+    if ! vigilant-heron -t -c "$conf"; then
+        echo "$1: the configuration does not load with the new list" >&2
+        if [ -f "$list.old" ]; then mv "$list.old" "$list"; fi
+        failed=1
+    fi
+}
+
+mkdir -p "$dir"
+update ipsum.txt 10000 https://raw.githubusercontent.com/stamparm/ipsum/master/ipsum.txt
+vigilant-heron -s reload -c "$conf"
+exit "$failed"
+```
+
+Run the script once before you add the `blocklist` lines, because the files must exist
+when the configuration loads. The first run needs no list in the configuration. Then run
+it once a day, for example with a systemd timer or cron. A public list may refuse
+clients that download it more often than it changes.
 
 ## Rules
 
@@ -155,16 +277,17 @@ names its file and line.
 ## Order
 
 The complete order is in [How it works](/how-it-works#evaluation-order). In short:
-the access list, then `deny_path`, then block rules, then skip rules, then the
+the access list, then the blocklists, then `deny_path`, then block rules, then skip rules, then the
 static asset skip, then the model. No failure setting changes the outcome of the
-first five.
+first six.
 
 ## Logs
 
 `$rule_id` is the id of the rule that decided the request. It is empty when no
 rule did. The built-in `json` format logs it as `rule_id`, and a `log_format` can
-include `$rule_id`. The reasons for these decisions are `access_denied`, `rule`
-(also `deny_path`, which has no id) and `skip_rule`. See [Logging](/logging).
+include `$rule_id`. The reasons for these decisions are `access_denied`,
+`blocklist`, `rule` (also `deny_path`, which has no id) and `skip_rule`. `$blocklist`
+has the names of the blocklists that hold the client, whichever check decided. See [Logging](/logging).
 
 ## WordPress rules
 
