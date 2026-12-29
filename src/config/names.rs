@@ -49,6 +49,7 @@ pub const TOP_LEVEL_DIRECTIVES: &[&str] = &[
     "max_body",
     "allow",
     "deny",
+    "blocklist",
     "proxy_set_header",
     "block_status",
     "block_page",

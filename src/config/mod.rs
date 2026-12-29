@@ -23,6 +23,7 @@ use http::{HeaderName, HeaderValue, StatusCode, Uri};
 use crate::access::AccessEntry;
 use crate::backend::system_one::{ApiToken, ClefModel};
 use crate::block::BlockResponse;
+use crate::blocklist::Blocklist;
 use crate::conf::{self, Directive, one_arg, parse_positive_time};
 use crate::error::ConfigError;
 use crate::limits::{LimitSet, LimitZone, LocationConfig};
@@ -105,6 +106,8 @@ pub struct Config {
     pub error_log: ErrorLogConfig,
     /// The top-level access list, used for every site that has none of its own.
     pub access: Vec<AccessEntry>,
+    /// The blocklists, in file order. They apply to every site.
+    pub(crate) blocklists: Vec<Blocklist>,
     /// The `limit_req_zone` and `limit_conn_zone` zones, in definition order.
     pub(crate) zones: Vec<LimitZone>,
     /// The limits of the top level, inherited by every site.

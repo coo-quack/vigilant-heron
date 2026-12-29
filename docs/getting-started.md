@@ -114,5 +114,6 @@ On a real site, check the same things before you rely on enforce, and keep a way
 - [Command line](/cli) lists every option, including `-T` and the signal words for `-s`.
 - [How it works](/how-it-works) explains the order in which the router judges a request.
 - [Configuration](/configuration) lists every directive with its default.
+- [Blocklists](/rules#blocklists) shows how to use a published list of attacking addresses.
 - [Decision backends](/decision-backends) covers the choice of model and the thresholds.
 - [Troubleshooting](/troubleshooting) helps when a request is blocked, or when the router does not start.

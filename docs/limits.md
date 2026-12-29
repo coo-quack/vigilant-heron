@@ -1,7 +1,7 @@
 # Limits
 
 Request-rate and connection limits follow nginx's `limit_req` and `limit_conn`
-modules. They run first, before the access list, the body and the rules. A
+modules. They run first, before the access list, the blocklists, the body and the rules. A
 request that a limit refuses is never forwarded and never reaches the backend.
 
 ```nginx

@@ -27,7 +27,7 @@ access_log off;                                  # disables access logs; alone o
 `json` writes one JSON object per line, with every value as a string. It has
 these keys in this order: `time`, `request_id`, `client_ip`, `site`, `host`,
 `method`, `path`, `query_shape`, `status`, `action`, `reason`, `rule_id`,
-`would_have`, `attack`, `ai_instruction`, `category`, `decision_error`,
+`blocklist`, `would_have`, `attack`, `ai_instruction`, `category`, `decision_error`,
 `retry_after`, `input_tokens`, `latency_ms` and `user_agent`. `user_agent` is the
 `User-Agent` request header. It is escaped like the other values, so a quote or a
 backslash in it does not break the line, and it is empty when the request has no
@@ -70,6 +70,7 @@ written as `$name` or `${name}`.
 | `$msec` | Unix time of the request, with milliseconds |
 | `$request_id` | Value of the `request_id_header`, or a generated 16-character id when that header is missing or unusable (see [`request_id_header`](/configuration#request-id-header)) |
 | `$rule_id` | Id of the rule that decided the request, or empty |
+| `$blocklist` | Names of the [blocklists](/rules#blocklists) that hold the client, separated by commas, or empty. A `shadow` list is named too |
 | `$client_ip` | Client address after realip selection |
 | `$remote_addr` | TCP peer address |
 | `$site` | First host of the matched site, or empty when no site matched |
@@ -96,7 +97,7 @@ written as `$name` or `${name}`.
 | `$http_<name>` | A request header, with `_` for `-` |
 
 The `$reason` values are `model`, `below_threshold`, `rule`, `skip`, `skip_rule`,
-`access_denied`, `invalid_host`, `unknown_host`, `fail_closed_path`,
+`access_denied`, `blocklist`, `invalid_host`, `unknown_host`, `fail_closed_path`,
 `rate_limited_allowed`, `rate_limited_blocked`, `client_busy_allowed`,
 `client_busy_blocked`, `decision_error_allowed`, `decision_error_blocked`, and the
 limit and timer reasons such as `limit_req`, `limit_conn`, `header_timeout`,

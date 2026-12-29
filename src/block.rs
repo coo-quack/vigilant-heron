@@ -7,12 +7,11 @@
 //! and it is served with `Content-Type: text/html; charset=utf-8`.
 
 use std::collections::HashSet;
-use std::path::{Path, PathBuf};
 
 use bytes::Bytes;
 use http::StatusCode;
 
-use crate::conf::{Directive, invalid, once, one_arg};
+use crate::conf::{Directive, invalid, once, one_arg, path_beside};
 use crate::error::ConfigError;
 
 /// Largest `block_page` file, in bytes.
@@ -114,17 +113,10 @@ fn parse_status(directive: &Directive) -> Result<BlockStatus, ConfigError> {
     }
 }
 
-/// Reads the page file at load time. A relative path is relative to the file that holds the directive.
+/// Reads the page file at load time.
 fn read_page(directive: &Directive) -> Result<Bytes, ConfigError> {
     let name = one_arg(directive)?;
-    let path = if Path::new(name).is_absolute() {
-        PathBuf::from(name)
-    } else {
-        Path::new(directive.file.as_ref())
-            .parent()
-            .map_or_else(|| PathBuf::from("."), Path::to_path_buf)
-            .join(name)
-    };
+    let path = path_beside(directive, name);
     let bytes = std::fs::read(&path).map_err(|source| {
         invalid(
             directive,

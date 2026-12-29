@@ -17,7 +17,7 @@ use std::future::Future;
 use std::net::{IpAddr, SocketAddr};
 use std::pin::pin;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime};
 
 use bytes::Bytes;
@@ -38,6 +38,7 @@ use tokio::task::JoinSet;
 use crate::access;
 use crate::backend::sanitize::{self, EventInput};
 use crate::block::BlockResponse;
+use crate::blocklist;
 use crate::body::{ClientBody, Sniffed};
 use crate::config::{Config, Mode, SiteConfig};
 use crate::error::{ConfigError, DecisionError, ServeError};
@@ -304,10 +305,18 @@ struct Trace<'a> {
     limit_req: Mutex<Option<&'static str>>,
     /// `$limit_conn_status`, set once the limits have run.
     limit_conn: Mutex<Option<&'static str>>,
+    /// `$blocklist`, set when at least one list holds the client.
+    blocklists: OnceLock<String>,
     /// The connection's shutdown bookkeeping, given to a tunnel this request starts.
     tunnels: tunnel::Lifetime,
     /// The phase of the client connection, set to tunnelling when this request starts a tunnel.
     phase: &'a PhaseCell,
+}
+
+impl Trace<'_> {
+    fn blocklists(&self) -> &str {
+        self.blocklists.get().map_or("", String::as_str)
+    }
 }
 
 /// Answers one request on a connection and records it.
@@ -343,6 +352,7 @@ async fn handle(
         started,
         limit_req: Mutex::new(None),
         limit_conn: Mutex::new(None),
+        blocklists: OnceLock::new(),
         tunnels: connection.lifetime.clone(),
         phase: connection.phase.as_ref(),
     };
@@ -412,6 +422,13 @@ async fn pipeline(
         path: &decoded,
         headers: &parts.headers,
     };
+    // The lists are looked up before the limits, so that the log names them for a limited
+    // request too. They decide after the limits.
+    let entries = matched.map_or(state.access.as_slice(), |site| site.access.as_slice());
+    let listed = blocklist::matching(&state.blocklists, entries, trace.client_addr);
+    if !listed.is_empty() {
+        let _ = trace.blocklists.set(blocklist::names(&listed));
+    }
     // The block response of the location that was selected, else of the site.
     let site_block = matched.map(|site| &site.block);
     let block = location.map(|location| &location.block).or(site_block);
@@ -448,17 +465,18 @@ async fn pipeline(
             !done.load(Ordering::Acquire),
         );
     }
-    // The access list comes next, before the body is read and before an unknown host is refused.
-    let entries = matched.map_or(state.access.as_slice(), |site| site.access.as_slice());
-    let access_denied = !access::permits(entries, trace.client_addr);
-    if access_denied && matched.is_none() {
+    // The access list and the blocklists decide next, before the body is read and before an
+    // unknown host is refused.
+    let refusal = policy::refuse_client(access::permits(entries, trace.client_addr), &listed);
+    let client_refused = refusal.is_some();
+    if let (Some((_, reason)), None) = (&refusal, matched) {
         // No site means no mode, so a refusal with no site is final.
         return reject(
             parts,
             trace,
             &host_name(parts),
             StatusCode::FORBIDDEN,
-            "access_denied",
+            reason.name(),
             &state.global_sinks,
             !done.load(Ordering::Acquire),
         );
@@ -487,9 +505,9 @@ async fn pipeline(
     let timeouts = site.timeouts;
 
     // A Content-Length over the limit is refused before any of the body is read.
-    // A denied client is decided from its headers alone, so this check waits for it.
+    // A refused client is decided from its headers alone, so this check waits for it.
     if let (false, Some(max), Some(length)) = (
-        access_denied,
+        client_refused,
         timeouts.max_body_bytes,
         content_length(&parts.headers),
     ) && length > u64::try_from(max).unwrap_or(u64::MAX)
@@ -511,8 +529,8 @@ async fn pipeline(
         timeouts.max_body_bytes,
         Arc::clone(done),
     );
-    let sniffed = if access_denied {
-        // The body of a denied request is not read: it is refused, or in shadow mode forwarded as it is.
+    let sniffed = if client_refused {
+        // The body of a refused client is not read: it is refused, or in shadow mode forwarded as it is.
         Sniffed {
             prefix: Bytes::new(),
             truncated: false,
@@ -535,8 +553,8 @@ async fn pipeline(
     };
 
     let raw_path = parts.uri.path();
-    let (assessment, rule_id) = if access_denied {
-        (Assessment::AccessDenied, None)
+    let (assessment, rule_id) = if let Some((assessment, _)) = refusal {
+        (assessment, None)
     } else {
         let input = RuleInput::with_views(
             &parts.method,
@@ -569,12 +587,12 @@ async fn pipeline(
     if decision.would_have.is_none() {
         decision.would_have = screened.would_have.map(Action::Reject);
     }
-    // Access-list denials keep 403 as nginx's `deny` does, whatever block_status says.
-    let access_block = BlockResponse::default();
-    let block = if access_denied {
-        &access_block
+    // A refused client gets 403 as with nginx's `deny`, whatever block_status says.
+    let plain_block = BlockResponse::default();
+    let block = if client_refused {
+        &plain_block
     } else {
-        block.unwrap_or(&access_block)
+        block.unwrap_or(&plain_block)
     };
     // The proxy_set_header operations of the level in effect.
     let header_ops = location
@@ -635,6 +653,7 @@ async fn pipeline(
         action,
         reason,
         rule_id: rule_id.as_deref().unwrap_or(""),
+        blocklist: trace.blocklists(),
         would_have: decision.would_have.as_ref().map(Action::name),
         attack: fields.attack,
         ai_instruction: fields.ai_instruction,

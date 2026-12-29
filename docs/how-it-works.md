@@ -1,7 +1,7 @@
 # How it works
 
 For each request, vigilant-heron selects a site by its `Host`, checks the request
-against limits, an access list and rules, asks the decision backend only when
+against limits, an access list, blocklists and rules, asks the decision backend only when
 none of those decide, and then applies the site's policy. A request that a
 deterministic check blocks never reaches the backend, and no backend answer can
 turn a block into an allow.
@@ -21,13 +21,17 @@ decides the request ends the evaluation.
 2. **Access list.** The `allow` and `deny` entries are checked in order by the
    client address. A denied client gets 403 with reason `access_denied`. The
    site's `action` does not apply.
-3. **`deny_path`.** A path prefix of the site that matches the normalized request
+3. **Blocklists.** A client on an `enforce` [blocklist](/rules#blocklists) gets 403
+   with reason `blocklist`, and the site's `action` does not apply. A `shadow` list
+   only adds its name to the log. A client that the access list allows by address is
+   not checked.
+4. **`deny_path`.** A path prefix of the site that matches the normalized request
    is a block (reason `rule`, no rule id).
-4. **Block rules.** The built-in rules that are on, then the top-level block
+5. **Block rules.** The built-in rules that are on, then the top-level block
    rules in file order, then the site's block rules. The first match blocks.
-5. **Skip rules.** The top-level skip rules, then the site's. The first match
+6. **Skip rules.** The top-level skip rules, then the site's. The first match
    forwards the request without calling the backend (reason `skip_rule`).
-6. **Static assets.** A plain GET or HEAD for a path with a static extension and
+7. **Static assets.** A plain GET or HEAD for a path with a static extension and
    no query and no body is forwarded without calling the backend (reason `skip`).
    It is skipped only when every [path reading](#path-readings) ends in a static
    extension with no script extension in any dot-separated part of a segment, the
@@ -38,12 +42,12 @@ decides the request ends the evaluation.
    plain values, such as `?ver=6.8.3`, counts as no query. With
    `static_query_token on`, a query that is one bare token, such as
    `?wp-mce-49110-20250317`, counts as no query too.
-7. **Decision model.** The request is sent to the backend, and the policy
+8. **Decision model.** The request is sent to the backend, and the policy
    compares the returned scores with `block_threshold` and
    `instruction_threshold`. The outcome is `model` when a threshold is reached and
    `below_threshold` otherwise.
 
-Steps 2 to 5 are the deterministic checks. Every one of them runs before the
+Steps 2 to 6 are the deterministic checks. Every one of them runs before the
 backend is called, so the backend's health, its rate limits and the failure
 settings have no effect on them. A rule block stays a block when the backend is
 down, slow or saturated. Block rules are always checked before skip rules, so a
@@ -168,8 +172,9 @@ change them. They are refused in every mode, and nothing is recorded as
 
 - A `Host` header that is not valid gets 400 (`invalid_host`).
 - A request whose `Host` matches no site gets `default_status` (`unknown_host`).
-  A denied client with no matching site gets 403 (`access_denied`). With no site,
-  there is no mode to apply.
+  A client with no matching site that the access list denies or an `enforce` blocklist
+  holds gets 403 (`access_denied` or `blocklist`). With no site, there is no mode to
+  apply.
 - A request line or header block over the limits gets 414 (`uri_too_long`) or 400
   (`header_too_large`), and a header block that is not complete in time gets 408
   (`header_timeout`).
@@ -177,7 +182,7 @@ change them. They are refused in every mode, and nothing is recorded as
   too slow gets 408 (`body_timeout`), and one that cannot be read gets 400
   (`unreadable_body`).
 
-Rules, the access list and the limits are included. In shadow mode a limit is a
+Rules, the access list, the blocklists and the limits are included. In shadow mode a limit is a
 dry run and a denial is recorded, not enforced. Use shadow mode to measure what a
 rule or a threshold would do on real traffic before you enforce it.
 
@@ -287,6 +292,6 @@ in practice, and for what the decision model can and cannot see.
 
 ## Where to go next
 
-- [Rules](/rules) describes the rule syntax and the access list.
+- [Rules](/rules) describes the rule syntax, the access list and the blocklists.
 - [Limits](/limits) describes the request-rate and connection limits.
 - [Decision backends](/decision-backends) describes the thresholds and the protocols.

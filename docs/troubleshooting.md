@@ -38,7 +38,7 @@ configuration file vigilant-heron.conf test failed
 
 ## Legitimate requests are blocked
 
-**Cause:** a rule, a threshold or the access list matched the request. The access log says which one: `reason` and `rule_id` show the cause, and `would_have` shows what the router decided in shadow mode.
+**Cause:** a rule, a threshold, the access list or a blocklist matched the request. The access log says which one: `reason`, `rule_id` and `blocklist` show the cause, and `would_have` shows what the router decided in shadow mode.
 
 **Fix:** find the cause in the log, then choose the matching fix.
 
@@ -46,6 +46,7 @@ configuration file vigilant-heron.conf test failed
 - `reason` is `rule` and `rule_id` is your own id: edit or remove that `rule` block.
 - `reason` is `model`: the decision model scored the request above a threshold. `block_threshold` (default 0.87) and `instruction_threshold` (default 0.8) are per site. Raise a threshold only after you have read the scores of the requests that were blocked.
 - `reason` is `access_denied`: a `deny` line in the access list matched the client address. Check the `allow` and `deny` lines, in order.
+- `reason` is `blocklist`: a list named in `blocklist` holds the client address. Exempt the client with `allow <address>;`, written in the site when the site has `allow` or `deny` lines of its own, or set `mode=shadow` on the list. See [Blocklists](/rules#blocklists).
 - The path is blocked by `deny_path`: remove the prefix, or move the request to a `location` that does not use it.
 
 To test a change without blocking anyone, set `mode shadow;` on the site, reload with `-s reload`, and watch `would_have` in the log. Use a `rule` with `action skip;` only for requests you have checked. A skip rule never lets through a request that a block rule matches.
@@ -70,7 +71,7 @@ To test a change without blocking anyone, set `mode shadow;` on the site, reload
 
 ## Client addresses are all the proxy's address
 
-**Cause:** the router sees nginx or Cloudflare as the client. Then the access list, the limits and the logs all see one address.
+**Cause:** the router sees nginx or Cloudflare as the client. Then the access list, the blocklists, the limits and the logs all see one address.
 
 **Fix:** tell the router which peer to trust, and which header carries the real address.
 

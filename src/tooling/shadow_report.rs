@@ -105,6 +105,8 @@ pub struct ShadowReport {
     first_time: Option<String>,
     last_time: Option<String>,
     reasons: BTreeMap<String, usize>,
+    /// Lines by blocklist name. A line whose client is on two lists counts for both.
+    blocklists: BTreeMap<String, usize>,
     decision_errors: BTreeMap<String, usize>,
     days: BTreeMap<String, DayCounts>,
     blocked_total: usize,
@@ -128,6 +130,7 @@ impl ShadowReport {
             first_time: None,
             last_time: None,
             reasons: BTreeMap::new(),
+            blocklists: BTreeMap::new(),
             decision_errors: BTreeMap::new(),
             days: BTreeMap::new(),
             blocked_total: 0,
@@ -167,6 +170,11 @@ impl ShadowReport {
         let reason = text_field(value, "reason");
         let reason_label = if reason.is_empty() { "(none)" } else { reason };
         *self.reasons.entry(reason_label.to_owned()).or_default() += 1;
+
+        let blocklists = text_field(value, "blocklist").split(',');
+        for name in blocklists.filter(|name| !name.is_empty()) {
+            *self.blocklists.entry(name.to_owned()).or_default() += 1;
+        }
 
         let decision_error = text_field(value, "decision_error");
         let score = number_field(value, "attack");
@@ -270,6 +278,11 @@ impl ShadowReport {
         writeln!(f, "Counts by reason:")?;
         write_counts(f, &self.reasons, "  no lines")?;
         writeln!(f)?;
+        if !self.blocklists.is_empty() {
+            writeln!(f, "Lines by blocklist that holds the client:")?;
+            write_counts(f, &self.blocklists, "  none")?;
+            writeln!(f)?;
+        }
         writeln!(f, "Decision errors by cause:")?;
         write_counts(f, &self.decision_errors, "  none")
     }
@@ -486,11 +499,14 @@ fn shorten_v4(address: Ipv4Addr) -> String {
     format!("{a}.{b}.{c}.x")
 }
 
-/// One would-block or block line: time, client, method, path, query shape, rule or
-/// category, and attack score. A missing value is `-`.
+/// One would-block or block line: time, client, method, path, query shape, the rule, the
+/// category or the blocklists, and attack score. A missing value is `-`.
 fn blocked_line(value: &Value, full: bool) -> String {
     let field = |name: &str| visible(or_dash(text_field(value, name)));
     let rule = match (text_field(value, "rule_id"), text_field(value, "category")) {
+        ("", "") if text_field(value, "reason") == "blocklist" => {
+            format!("blocklist={}", visible(text_field(value, "blocklist")))
+        }
         ("", "") => "-".to_owned(),
         (rule, "") => format!("rule={}", visible(rule)),
         ("", category) => format!("category={}", visible(category)),

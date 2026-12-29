@@ -28,6 +28,7 @@ use super::{
 };
 use crate::access::AccessEntry;
 use crate::block::{BLOCK_NAMES, BlockOverrides, BlockResponse};
+use crate::blocklist::{Blocklist, parse_blocklist};
 use crate::conf::{
     Directive, block, invalid, invalid_at_top, once, one_arg, parse_bool, parse_number,
     parse_positive_time, parse_time,
@@ -83,6 +84,7 @@ struct TopDraft<'a> {
     switches: RuleSwitches,
     /// The top-level `allow` and `deny` entries.
     access: Vec<AccessEntry>,
+    blocklists: Vec<Blocklist>,
     /// The block response directives of the top level, which `finish` resolves.
     block: BlockOverrides,
     /// The top-level `proxy_set_header` operations. `None` until the first one is written.
@@ -126,6 +128,7 @@ impl<'a> TopDraft<'a> {
             builtin_enabled: true,
             switches: RuleSwitches::default(),
             access: Vec::new(),
+            blocklists: Vec::new(),
             block: BlockOverrides::default(),
             headers: None,
             rules: Vec::new(),
@@ -175,8 +178,8 @@ impl<'a> TopDraft<'a> {
 
     /// Checks that `directive` is a top-level directive, then applies it. A repeated single-use
     /// directive fails before its argument is read. `log_format` is read before this, the zone
-    /// and limit directives are kept for `finish`, and the lists, `allow`, `deny`, the rules, the
-    /// sites and `access_log` add up. `max_body` and `include` are always refused, and `claimed`
+    /// and limit directives are kept for `finish`, and the lists, `allow`, `deny`, `blocklist`, the
+    /// rules, the sites and `access_log` add up. `max_body` and `include` are always refused, and `claimed`
     /// takes the id of each `rule`. The settings of the client connection have no arm here:
     /// `apply_connection` applies them.
     fn apply(&mut self, directive: &'a Directive) -> Result<(), ConfigError> {
@@ -240,6 +243,7 @@ impl<'a> TopDraft<'a> {
                 ));
             }
             "allow" | "deny" => self.access.push(access_entry(directive)?),
+            "blocklist" => self.add_blocklist(directive)?,
             name if BLOCK_NAMES.contains(&name) => self.block.apply(directive, &mut self.seen)?,
             "proxy_set_header" => self
                 .headers
@@ -271,6 +275,18 @@ impl<'a> TopDraft<'a> {
             // What is left are the settings of the client connection.
             _ => self.apply_connection(directive)?,
         }
+        Ok(())
+    }
+
+    fn add_blocklist(&mut self, directive: &Directive) -> Result<(), ConfigError> {
+        let list = parse_blocklist(directive)?;
+        if self.blocklists.iter().any(|other| other.name == list.name) {
+            return Err(invalid(
+                directive,
+                format!("blocklist \"{}\" is defined twice", list.name),
+            ));
+        }
+        self.blocklists.push(list);
         Ok(())
     }
 
@@ -405,6 +421,7 @@ impl<'a> TopDraft<'a> {
             error_log: self.error_log,
             connection: self.connection,
             access: self.access,
+            blocklists: self.blocklists,
             zones,
             limits,
         })

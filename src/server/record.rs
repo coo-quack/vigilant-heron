@@ -60,7 +60,11 @@ pub(crate) fn verdict_fields(assessment: &Assessment) -> VerdictFields<'_> {
         }
         Assessment::ClientBusy => fields.decision_error = Some("client_busy"),
         Assessment::DecisionFailed { cause } => fields.decision_error = Some(cause),
-        Assessment::Rule | Assessment::Skip | Assessment::SkipRule | Assessment::AccessDenied => {}
+        Assessment::Rule
+        | Assessment::Skip
+        | Assessment::SkipRule
+        | Assessment::AccessDenied
+        | Assessment::Blocklisted => {}
     }
     fields
 }
@@ -83,6 +87,7 @@ fn rejection_record(status: u16, reason: &str, started: Instant) -> AccessRecord
         action: "reject",
         reason,
         rule_id: "",
+        blocklist: "",
         would_have: None,
         attack: None,
         ai_instruction: None,
@@ -128,6 +133,7 @@ pub(crate) fn reject(
         method: parts.method.as_str(),
         path: parts.uri.path(),
         query: parts.uri.query(),
+        blocklist: trace.blocklists(),
         limit_req_status: *lock(&trace.limit_req),
         limit_conn_status: *lock(&trace.limit_conn),
         ..rejection_record(status.as_u16(), reason, trace.started)

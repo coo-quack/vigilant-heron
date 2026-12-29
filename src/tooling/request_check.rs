@@ -3,7 +3,7 @@
 //!
 //! Nothing is forwarded, and neither the upstream nor the decision backend is
 //! contacted. The request goes through the functions the server uses, in the server's
-//! order: the Host lookup, the access list, the body limit, [`prefilter::screen`] and
+//! order: the Host lookup, the access list, the blocklists, the body limit, [`prefilter::screen`] and
 //! [`policy::decide`]. The limit counts are the one thing left out, because they depend
 //! on earlier requests: the limits that would apply are listed, and no count changes.
 //!
@@ -19,10 +19,11 @@ use http::{HeaderMap, HeaderName, HeaderValue, Method, Uri};
 
 use crate::access;
 use crate::block::{BlockResponse, BlockStatus};
+use crate::blocklist;
 use crate::config::{BackendConfig, Config, FailureAction, Mode, SiteConfig};
 use crate::error::ConfigError;
 use crate::limits::{self, LimitSet};
-use crate::policy::{self, Action, Assessment, Decision};
+use crate::policy::{self, Action, Assessment, Decision, Reason};
 use crate::prefilter::{self, Screening};
 use crate::router::{Router, is_valid_host};
 use crate::rules::{Rule, RuleInput};
@@ -45,7 +46,8 @@ pub enum Outcome {
     /// Forwarded to the upstream. In shadow mode this is also the outcome, and the
     /// report says what would have been done.
     Forwarded,
-    /// Blocked with this status: the site's block status, or 403 for an access denial.
+    /// Blocked with this status: the site's block status, or 403 for a client that the access
+    /// list or a blocklist refuses.
     Blocked(u16),
     /// Redirected with 302.
     Redirected,
@@ -64,7 +66,7 @@ pub struct RequestCheck {
     /// What the router would do.
     pub outcome: Outcome,
     /// Why, by the access log's reason name: `rule`, `skip_rule`, `skip`, `access_denied`,
-    /// `invalid_host`, `unknown_host`, `body_too_large`. `None` when the backend decides.
+    /// `blocklist`, `invalid_host`, `unknown_host`, `body_too_large`. `None` when the backend decides.
     pub reason: Option<&'static str>,
     /// The id of the rule that decided the request, for a block or skip rule.
     pub rule_id: Option<String>,
@@ -296,25 +298,47 @@ fn report(config: &Config, request: &SampleRequest, client: IpAddr) -> RequestCh
         if allowed { "allowed" } else { "denied" }
     ));
 
-    let Some(site) = matched else {
-        if allowed {
-            lines.push(format!(
-                "result: rejected with {} (unknown host, no site matches the Host)",
-                config.default_status.as_u16()
-            ));
-            let status = config.default_status.as_u16();
-            return finish(lines, None, Verdict::rejected(status, "unknown_host"));
+    let listed = blocklist::matching(&config.blocklists, entries, client);
+    if !config.blocklists.is_empty() {
+        lines.push(format!(
+            "blocklists: {}",
+            if listed.is_empty() {
+                "no match".to_owned()
+            } else {
+                format!("matched {}", blocklist::names(&listed))
+            }
+        ));
+    }
+    let refusal = policy::refuse_client(allowed, &listed).map(|(assessment, reason)| {
+        let by = match blocklist::enforced(&listed) {
+            Some(list) if allowed => format!("blocklist {}", list.name),
+            _ => "the access list".to_owned(),
+        };
+        ClientRefusal {
+            assessment,
+            reason,
+            by,
         }
-        lines.push("result: blocked with 403 by the access list".to_owned());
-        return finish(
-            lines,
-            None,
-            Verdict {
-                outcome: Outcome::Blocked(403),
-                reason: Some("access_denied"),
-                rule_id: None,
-            },
-        );
+    });
+
+    let Some(site) = matched else {
+        if let Some(refusal) = refusal {
+            lines.push(format!("result: blocked with 403 by {}", refusal.by));
+            return finish(
+                lines,
+                None,
+                Verdict {
+                    outcome: Outcome::Blocked(403),
+                    reason: Some(refusal.reason.name()),
+                    rule_id: None,
+                },
+            );
+        }
+        let status = config.default_status.as_u16();
+        lines.push(format!(
+            "result: rejected with {status} (unknown host, no site matches the Host)"
+        ));
+        return finish(lines, None, Verdict::rejected(status, "unknown_host"));
     };
 
     // The location of the decoded path sets the block response, as in the server.
@@ -329,8 +353,8 @@ fn report(config: &Config, request: &SampleRequest, client: IpAddr) -> RequestCh
         upstream: site.upstream.to_string(),
     };
 
-    if !allowed {
-        let verdict = access_denied_lines(&target, &mut lines);
+    if let Some(refusal) = refusal {
+        let verdict = client_refused_lines(&target, &refusal, &mut lines);
         return finish(lines, site_label, verdict);
     }
 
@@ -373,20 +397,38 @@ fn finish(lines: Vec<String>, site: Option<String>, verdict: Verdict) -> Request
     }
 }
 
-/// The checks of a request whose client the access list denies. Its body is not read,
-/// and no rule runs. The response is 403, or a shadow forward.
-fn access_denied_lines(target: &Target<'_>, lines: &mut Vec<String>) -> Verdict {
-    lines.push("deny_path: not checked (the access list denied the client)".to_owned());
-    lines.push("rules: not checked (the access list denied the client)".to_owned());
-    let decision = policy::decide(target.site, &target.lowered, &Assessment::AccessDenied);
-    // An access denial is always 403, whatever block_status says.
+/// Why the client address alone decides a request.
+struct ClientRefusal {
+    assessment: Assessment,
+    reason: Reason,
+    /// What refused the client, for the report.
+    by: String,
+}
+
+/// The checks of a request whose client the access list or a blocklist refuses. Its body is
+/// not read, and no rule runs. The response is 403, or a shadow forward.
+fn client_refused_lines(
+    target: &Target<'_>,
+    refusal: &ClientRefusal,
+    lines: &mut Vec<String>,
+) -> Verdict {
+    lines.push(format!(
+        "deny_path: not checked ({} denied the client)",
+        refusal.by
+    ));
+    lines.push(format!(
+        "rules: not checked ({} denied the client)",
+        refusal.by
+    ));
+    let decision = policy::decide(target.site, &target.lowered, &refusal.assessment);
+    // A refused client always gets 403, whatever block_status says.
     lines.push(format!(
         "result: {}",
         verdict_text(
             &decision,
             &BlockResponse::default(),
             &target.upstream,
-            "the access list"
+            &refusal.by
         )
     ));
     Verdict::decided(&decision, &BlockResponse::default())
