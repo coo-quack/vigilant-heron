@@ -3,6 +3,7 @@
 //! numbers and on/off.
 
 use std::collections::HashSet;
+use std::path::{Path, PathBuf};
 use std::str::FromStr;
 use std::time::Duration;
 
@@ -52,6 +53,27 @@ pub(crate) fn block(directive: &Directive) -> Result<&[Directive], ConfigError> 
             format!("\"{}\" must be followed by a block", directive.name),
         )
     })
+}
+
+/// Longest name of a rule or a blocklist, in bytes.
+pub(crate) const MAX_NAME_BYTES: usize = 64;
+
+/// Whether `text` can name a rule or a blocklist. The names go into the access log as they are.
+pub(crate) fn is_name(text: &str) -> bool {
+    !text.is_empty()
+        && text.len() <= MAX_NAME_BYTES
+        && text
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.'))
+}
+
+/// The path of a file that `directive` names. A relative path is relative to the file that
+/// holds the directive.
+pub(crate) fn path_beside(directive: &Directive, name: &str) -> PathBuf {
+    Path::new(directive.file.as_ref())
+        .parent()
+        .unwrap_or_else(|| Path::new("."))
+        .join(name)
 }
 
 /// Parses a whole number of type `T`. The message is the same for every type.

@@ -1,5 +1,29 @@
 # Changelog
 
+## v0.7.0 (2026-12-29)
+
+Without the new `blocklist` directive the router behaves as it did in v0.6.1, except that
+log lines in the `json` format have one more key, `blocklist`, which is empty.
+
+- Added: the top-level directive
+  `blocklist <name> <file> [min_score=<n>] [mode=enforce|shadow];` (#270). It loads a file
+  of client addresses and networks, such as the public list
+  [IPsum](https://github.com/stamparm/ipsum). With `enforce`, the default, a listed client
+  gets 403 with reason `blocklist` before the request body is read. With `shadow`, only
+  the log changes. A client that the access list allows by its address or network is on
+  no list. A file that cannot be read, has a malformed line, covers every IPv4 or every
+  IPv6 address or leaves no entry is a configuration error, and a reload then keeps the
+  previous lists. The router does not download lists.
+  [Blocklists](/rules#blocklists) describes the directive and has a script that updates a
+  list every day.
+- Added: the log variable `$blocklist` and the `blocklist` key of the `json` format name
+  the lists that hold the client. `shadow-report` counts the lines of each list, and
+  `test-request` prints a `blocklists:` line (#270).
+- Changed: the release binaries and the image are built with Rust 1.101.0 (#265) and use
+  tokio 1.55.1 (#267) and thiserror 2.0.27 (#264, #268).
+- Build and CI: pnpm 12.31.0 (#266), and a core dump committed by mistake is removed from
+  the repository (#269).
+
 ## v0.6.1 (2026-12-24)
 
 This release only updates dependencies. The router's own code is unchanged.

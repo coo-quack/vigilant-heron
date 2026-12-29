@@ -7,16 +7,13 @@ use http::{HeaderName, Method};
 
 use super::matching::{PathMatch, Pattern};
 use super::{ParsedRule, Rule, RuleAction, Scope};
-use crate::conf::{Directive, block, invalid, one_arg};
+use crate::conf::{Directive, MAX_NAME_BYTES, block, invalid, is_name, one_arg};
 use crate::error::ConfigError;
 use crate::realip::IpNet;
 use crate::router::normalize_host;
 
 /// Most rules in one configuration, built-in rules included.
 pub(crate) const MAX_RULES: usize = 1000;
-
-/// Longest rule id, in bytes.
-const MAX_ID_BYTES: usize = 64;
 
 /// Prefix of the ids of built-in rules. User rules may not use it.
 pub(crate) const BUILTIN_PREFIX: &str = "vh-";
@@ -277,16 +274,11 @@ fn rule_id(directive: &Directive, scope: Scope) -> Result<String, ConfigError> {
             "\"rule\" takes exactly one id before its block",
         ));
     };
-    let well_formed = !id.is_empty()
-        && id.len() <= MAX_ID_BYTES
-        && id
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.'));
-    if !well_formed {
+    if !is_name(id) {
         return Err(invalid(
             directive,
             format!(
-                "rule id \"{id}\" must be 1 to {MAX_ID_BYTES} letters, digits, \"-\", \"_\" or \".\""
+                "rule id \"{id}\" must be 1 to {MAX_NAME_BYTES} letters, digits, \"-\", \"_\" or \".\""
             ),
         ));
     }

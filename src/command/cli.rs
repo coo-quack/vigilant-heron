@@ -77,7 +77,7 @@ pub(crate) enum Command {
     TestRequest {
         /// The raw request file, or `-` for standard input.
         file: PathBuf,
-        /// The client address the access list sees.
+        /// The client address the access list and the blocklists see.
         client: IpAddr,
     },
     /// `test-request --url <url>`: screen the request that a URL describes, and print the report,
@@ -85,7 +85,7 @@ pub(crate) enum Command {
     TestUrl {
         /// The request built from the URL and its options.
         request: UrlRequest,
-        /// The client address the access list sees.
+        /// The client address the access list and the blocklists see.
         client: IpAddr,
     },
     /// `suggest-skip-rules <file>`: suggest skip rules from a `json` access log and print them.
@@ -153,8 +153,8 @@ Options:
   --method <m>          test-request --url: the request method (default GET)
   --header 'Name: value'
                         test-request --url: a request header; repeat it for more
-  --client <address>    client address for the access list with test-request
-                        (default 127.0.0.1; real_ip settings are not applied)
+  --client <address>    client address for the access list and the blocklists
+                        with test-request (default 127.0.0.1; real_ip settings are not applied)
   suggest-skip-rules <file>
                         suggest skip rules from a json access log (- reads stdin);
                         prints them for review and never reads the configuration

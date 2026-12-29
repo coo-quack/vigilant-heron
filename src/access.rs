@@ -37,6 +37,19 @@ pub(crate) fn permits(entries: &[AccessEntry], ip: IpAddr) -> bool {
         .is_none_or(|entry| entry.allow)
 }
 
+/// Returns whether the entry that decides for `ip` is an `allow` that names an address or a
+/// network, which exempts the client from the blocklists.
+///
+/// `allow all` names no client, and it often only ends a list of `deny` lines, so it exempts
+/// nobody.
+#[must_use]
+pub(crate) fn exempts(entries: &[AccessEntry], ip: IpAddr) -> bool {
+    entries
+        .iter()
+        .find(|entry| entry.covers(ip))
+        .is_some_and(|entry| entry.allow && entry.net.is_some())
+}
+
 #[cfg(test)]
 mod tests {
     use std::net::Ipv4Addr;

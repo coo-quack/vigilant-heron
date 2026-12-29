@@ -14,6 +14,7 @@
 mod access;
 mod backend;
 mod block;
+mod blocklist;
 mod body;
 mod conf;
 mod config;

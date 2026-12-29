@@ -6,6 +6,7 @@
 use http::{HeaderValue, StatusCode};
 
 use crate::backend::decision::Verdict;
+use crate::blocklist::{self, Blocklist};
 use crate::config::{FailureAction, Mode, SiteAction, SiteConfig};
 use crate::prefilter::fails_closed;
 
@@ -48,6 +49,8 @@ pub(crate) enum Reason {
     SkipRule,
     /// The client is refused by the access list. The site action does not apply.
     AccessDenied,
+    /// The client is on an `enforce` blocklist. The site action does not apply.
+    Blocklist,
     /// The verdict stayed below both thresholds.
     BelowThreshold,
     /// The decision failed on a `fail_closed_paths` entry, whatever the failure.
@@ -75,6 +78,7 @@ impl Reason {
             Self::Skip => "skip",
             Self::SkipRule => "skip_rule",
             Self::AccessDenied => "access_denied",
+            Self::Blocklist => "blocklist",
             Self::BelowThreshold => "below_threshold",
             Self::FailClosedPath => "fail_closed_path",
             Self::RateLimitedAllowed => "rate_limited_allowed",
@@ -98,6 +102,8 @@ pub(crate) enum Assessment {
     SkipRule,
     /// The access list refused the client before any other check.
     AccessDenied,
+    /// An `enforce` blocklist holds the client. No later check ran.
+    Blocklisted,
     /// The backend returned a verdict.
     Model(Verdict),
     /// The client already holds its `max_concurrency_per_client` share of decision calls.
@@ -128,6 +134,21 @@ pub(crate) struct Decision {
     pub(crate) would_have: Option<Action>,
 }
 
+/// Decides a client from its address alone: the access list, then the `enforce` blocklists.
+/// `None` leaves the request to the later checks.
+pub(crate) fn refuse_client(
+    permitted: bool,
+    listed: &[&Blocklist],
+) -> Option<(Assessment, Reason)> {
+    if !permitted {
+        Some((Assessment::AccessDenied, Reason::AccessDenied))
+    } else if blocklist::enforced(listed).is_some() {
+        Some((Assessment::Blocklisted, Reason::Blocklist))
+    } else {
+        None
+    }
+}
+
 /// Applies the decision table to one request.
 ///
 /// `views` are the lowercase path views of the request, see [`crate::prefilter::path_views`].
@@ -137,6 +158,7 @@ pub(crate) fn decide(site: &SiteConfig, views: &[String], assessment: &Assessmen
         Assessment::Skip => (Action::Allow, Reason::Skip),
         Assessment::SkipRule => (Action::Allow, Reason::SkipRule),
         Assessment::AccessDenied => (Action::Block, Reason::AccessDenied),
+        Assessment::Blocklisted => (Action::Block, Reason::Blocklist),
         Assessment::Model(verdict) if exceeds_thresholds(site, verdict) => {
             (site_action(site), Reason::Model)
         }
@@ -590,17 +612,21 @@ mod tests {
         Ok(())
     }
 
-    #[test]
-    fn access_denial_is_a_block_whatever_the_site_action_and_is_forwarded_in_shadow()
-    -> Result<(), ConfigError> {
+    #[rstest]
+    #[case::access_list(Assessment::AccessDenied, Reason::AccessDenied)]
+    #[case::blocklist(Assessment::Blocklisted, Reason::Blocklist)]
+    fn a_refused_client_is_a_block_whatever_the_site_action_and_is_forwarded_in_shadow(
+        #[case] refused: Assessment,
+        #[case] reason: Reason,
+    ) -> Result<(), ConfigError> {
         let redirect = site(&fields(&[REDIRECT]))?;
-        let enforced = decide(&redirect, &views_of("/x"), &Assessment::AccessDenied);
+        let enforced = decide(&redirect, &views_of("/x"), &refused);
         assert_eq!(enforced.action, Action::Block);
-        assert_eq!(enforced.reason, Reason::AccessDenied);
+        assert_eq!(enforced.reason, reason);
         let shadow = site(&fields(&[SHADOW]))?;
-        let recorded = decide(&shadow, &views_of("/x"), &Assessment::AccessDenied);
+        let recorded = decide(&shadow, &views_of("/x"), &refused);
         assert_eq!(recorded.action, Action::Allow);
-        assert_eq!(recorded.reason, Reason::AccessDenied);
+        assert_eq!(recorded.reason, reason);
         assert_eq!(recorded.would_have, Some(Action::Block));
         Ok(())
     }

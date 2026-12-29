@@ -50,10 +50,32 @@ impl IpNet {
             (IpAddr::V4(_), IpAddr::V6(_)) | (IpAddr::V6(_), IpAddr::V4(_)) => false,
         }
     }
+
+    /// The first and the last address of this network. A network of IPv4-mapped addresses
+    /// gives the IPv4 addresses, the form that client addresses are compared in.
+    pub(crate) fn range(&self) -> (IpAddr, IpAddr) {
+        let prefix = u32::from(self.prefix);
+        let (first, last) = match self.addr {
+            IpAddr::V4(addr) => {
+                let first = masked_v4(addr, self.prefix);
+                let hosts = u32::MAX.checked_shr(prefix).unwrap_or(0);
+                (IpAddr::V4(first.into()), IpAddr::V4((first | hosts).into()))
+            }
+            IpAddr::V6(addr) => {
+                let first = masked_v6(addr, self.prefix);
+                let hosts = u128::MAX.checked_shr(prefix).unwrap_or(0);
+                (IpAddr::V6(first.into()), IpAddr::V6((first | hosts).into()))
+            }
+        };
+        match (normalize(first), normalize(last)) {
+            (IpAddr::V4(first), IpAddr::V4(last)) => (IpAddr::V4(first), IpAddr::V4(last)),
+            _ => (first, last),
+        }
+    }
 }
 
 /// Maps an IPv4-mapped IPv6 address (`::ffff:a.b.c.d`) to its IPv4 form.
-fn normalize(ip: IpAddr) -> IpAddr {
+pub(crate) fn normalize(ip: IpAddr) -> IpAddr {
     match ip {
         IpAddr::V6(v6) => v6.to_ipv4_mapped().map_or(IpAddr::V6(v6), IpAddr::V4),
         IpAddr::V4(v4) => IpAddr::V4(v4),

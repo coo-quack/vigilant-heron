@@ -29,6 +29,9 @@ features:
   - icon: 🐦
     title: Shadow mode
     details: Run a site in shadow mode first. Requests are forwarded, and the log records what would have been blocked. Malformed requests and oversized bodies are still refused.
+  - icon: 🚫
+    title: IP blocklists
+    details: Load published lists of attacking addresses, such as IPsum, or a list of your own. Each list refuses its clients or only logs them, and the log names the list.
   - icon: 🚦
     title: Request limits
     details: Limit requests and connections per client address or per path, before the body is read, with a dry-run mode for trying a limit out.
@@ -52,9 +55,10 @@ It does not try to be a perfect filter. It blocks the requests that are clearly 
 | `GET /.env` reaches the application, which may return its contents | Blocked with 403 when the site has `deny_path /.env;` |
 | A prompt-injection payload in a request to an AI endpoint is forwarded | The model scores it on `ai_instruction`, and a score at or above `instruction_threshold` (0.8 by default) blocks it |
 | One address sends 500 requests a second, and all of them reach the application | A `limit_req` zone refuses the excess with the status you set, such as 429 |
+| An address that has attacked many other sites probes yours too | A `blocklist` read from a published list, such as IPsum, refuses it with 403 before the body is read |
 | The decision model is down | Rules still block the attacks above. A request the model cannot judge is let through, which is the default (`on_decision_error allow`) |
 
-- **Ordinary requests pass.** A request is blocked only by the access list, a limit, a rule, or a score above a threshold.
+- **Ordinary requests pass.** A request is blocked only by the access list, a blocklist, a limit, a rule, or a score above a threshold.
 - **Shadow mode first.** A new site records its decisions in the log before anything is blocked.
 - **Failures are visible.** Each access line records the decision, the reason, and any decision error.
 - **Your own rules.** Add a `rule` block for a pattern that only your application has.

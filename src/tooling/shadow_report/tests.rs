@@ -24,6 +24,7 @@ const FIELDS: &[&str] = &[
     "action",
     "reason",
     "rule_id",
+    "blocklist",
     "would_have",
     "attack",
     "ai_instruction",
@@ -327,6 +328,9 @@ fn a_blocked_line_shows_time_client_method_path_query_shape_rule_and_attack() {
 #[case::category_only(&[("category", "sqli")], "category=sqli attack=")]
 #[case::rule_and_category(&[("rule_id", "r1"), ("category", "sqli")], "rule=r1 category=sqli attack=")]
 #[case::neither(&[], "query=- - attack=")]
+#[case::blocklist(&[("reason", "blocklist"), ("blocklist", "drop")], "query=- blocklist=drop attack=")]
+#[case::listed_but_blocked_by_a_rule(&[("rule_id", "r1"), ("blocklist", "drop")], "query=- rule=r1 attack=")]
+#[case::listed_but_blocked_by_the_model(&[("blocklist", "watch")], "query=- - attack=")]
 fn a_blocked_line_shows_the_rule_id_or_the_category(
     #[case] overrides: &[(&str, &str)],
     #[case] expected: &str,
@@ -335,6 +339,25 @@ fn a_blocked_line_shows_the_rule_id_or_the_category(
     fields.extend_from_slice(overrides);
     let report = render(&line(&fields));
     assert!(report.contains(expected), "{expected:?} not in:\n{report}");
+}
+
+#[test]
+fn the_lines_of_each_blocklist_are_counted() {
+    let report = render(&log(&[
+        line(&[("blocklist", "watch")]),
+        line(&[("blocklist", "watch,drop"), ("reason", "blocklist")]),
+        line(&[]),
+    ]));
+    assert!(
+        report.contains("Lines by blocklist that holds the client:\n  watch: 2\n  drop: 1\n\n"),
+        "{report}"
+    );
+}
+
+#[test]
+fn the_blocklist_counts_are_left_out_when_no_line_has_one() {
+    let report = render(&line(&[]));
+    assert!(!report.contains("blocklist"), "{report}");
 }
 
 #[test]

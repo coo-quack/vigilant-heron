@@ -274,6 +274,14 @@ The parser rejects `max_body` and names its replacement, `client_max_body_size`,
 
 Access list by client address. The entries are checked in order, and the first entry that covers the client decides. A denied client gets 403 before the body is read. On a site in [shadow mode](/how-it-works#shadow-mode), a denied client is forwarded and the denial is recorded as `would_have=block`, as for every other check. A site that has any `allow` or `deny` line replaces the top-level list. See [Rules](/rules#access-list).
 
+### `blocklist`
+
+- **Syntax:** `blocklist <name> <file> [min_score=<n>] [mode=enforce|shadow];`
+- **Default:** none. `mode` is `enforce` when it is not given.
+- **Context:** top level.
+
+A file of client addresses and networks to refuse, checked after the access list. The directive may repeat with a different name. `mode=enforce` refuses a listed client with 403, and `mode=shadow` only writes the name of the list to the log. `min_score` leaves out entries with a lower score. A name has 1 to 64 letters, digits, `-`, `_` or `.`. The file is read when the configuration loads and may hold up to 16 MiB. A relative path is relative to the file that holds the directive. A file that cannot be used is a configuration error. See [Rules](/rules#blocklists).
+
 ### `proxy_set_header`
 
 - **Syntax:** `proxy_set_header <name> <value>;`
@@ -288,7 +296,7 @@ Sets a header sent to the upstream. An empty value removes the header. A level w
 - **Default:** `403`.
 - **Context:** top level, site, location.
 
-Status for a blocked request: any 4xx or 5xx code, or `444`, which closes the connection without a response. An access-list denial stays 403.
+Status for a blocked request: any 4xx or 5xx code, or `444`, which closes the connection without a response. A client that the access list or a blocklist refuses still gets 403.
 
 ### `block_page`
 
@@ -841,7 +849,7 @@ error at its line.
   with its includes is read and validated again. A valid file replaces the
   configuration for every request that starts after the reload. An invalid file
   is logged at error level with its file and line, and the previous configuration
-  keeps serving. The `error_log` destination and level follow the new file. Zones keep their counts
+  keeps serving. The files of `block_page` and `blocklist` are read again too. The `error_log` destination and level follow the new file. Zones keep their counts
   when a zone with the same name and size exists in the new file.
 - **`SIGUSR1`** reopens the file destinations of the access logs and the error log,
   so logrotate can move them away without a reload.
@@ -860,7 +868,7 @@ connection timers and header limits.
 ## Checking the configuration
 
 `vigilant-heron -t [--config <path>]` reads the file, its includes, rules, block
-pages and token variables, validates everything and exits. It never binds the
+pages, blocklists and token variables, validates everything and exits. It never binds the
 listen address. `-T` does the same check and then prints the configuration with
 every include expanded. The output and exit codes are shown in
 [Getting started](/getting-started#check-the-configuration-with-t) and in

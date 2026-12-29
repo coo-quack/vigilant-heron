@@ -12,6 +12,7 @@ use crate::access::AccessEntry;
 use crate::backend::Backend;
 use crate::backend::decision::{ClientSlots, HttpDecisionBackend, Limits, decision_client};
 use crate::backend::system_one::SystemOneBackend;
+use crate::blocklist::Blocklist;
 use crate::config::{AccessLogConfig, BackendConfig, Config, SiteConfig};
 use crate::error::ServeError;
 use crate::limits::{LimitSet, LimitZone, ZoneStore};
@@ -33,6 +34,7 @@ pub(crate) struct AppState {
     pub(crate) router: Router,
     /// The top-level access list, used for requests that match no site.
     pub(crate) access: Vec<AccessEntry>,
+    pub(crate) blocklists: Vec<Blocklist>,
     pub(crate) sites: Vec<SiteConfig>,
     /// Upstream client of each site, in site order.
     pub(crate) proxies: Vec<Proxy>,
@@ -108,6 +110,9 @@ impl AppState {
         if let Some(name) = &config.request_id_header {
             backend_redact.push(name.as_str().to_owned());
         }
+        for list in &config.blocklists {
+            tracing::info!(blocklist = %list.name, mode = ?list.mode, ranges = list.networks.range_count(), "blocklist loaded");
+        }
         let (global_sinks, site_sinks) = access_sinks(&config);
         let proxies = config
             .sites
@@ -117,6 +122,7 @@ impl AppState {
         Ok(Self {
             router: Router::new(&config.sites),
             access: config.access,
+            blocklists: config.blocklists,
             sites: config.sites,
             proxies,
             inspect_body_bytes: config.decision.inspect_body_bytes,
