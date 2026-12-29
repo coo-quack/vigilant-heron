@@ -122,8 +122,8 @@ decision model, in the order the README gives. They never send data anywhere.
 - A blocklist uses the same client address. Whoever publishes a list decides which
   clients it refuses, so an address that must always get in needs an `allow` line.
   The router does not download lists. A line that is not an address or a network, or
-  a network that covers every address, makes the file unusable as a whole, and the
-  error names the line and not its text.
+  networks that cover every IPv4 or every IPv6 address, make the file unusable as a
+  whole. The error names the line, when one line is at fault, and not its text.
 - Rules match the normalized request: the path is read in six ways (decoded,
   with `;` parameters cut, with `\` as `/`, and the raw path with encoded
   separators kept), the query and bodies are decoded at most twice, and NUL bytes

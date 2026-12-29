@@ -51,11 +51,6 @@ impl IpNet {
         }
     }
 
-    /// Returns true for a network of prefix 0, such as `0.0.0.0/0`.
-    pub(crate) fn covers_every_address(&self) -> bool {
-        self.prefix == 0
-    }
-
     /// The first and the last address of this network. A network of IPv4-mapped addresses
     /// gives the IPv4 addresses, the form that client addresses are compared in.
     pub(crate) fn range(&self) -> (IpAddr, IpAddr) {

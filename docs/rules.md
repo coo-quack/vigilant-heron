@@ -119,10 +119,11 @@ updated every day, and its score is the number of public lists that hold the add
 needs a score. Without it, all entries are used and the scores are ignored.
 
 The configuration does not load when the file cannot be read, is larger than 16 MiB,
-has a line that is not an address or a network, has a network that covers every address
-(`0.0.0.0/0` or `::/0`), or leaves no entry to block. After a reload with such a file,
-the router keeps the previous configuration and the previous lists. A start with such a
-file fails, so replace a list only after you have checked the new one.
+has a line that is not an address or a network, covers every IPv4 or every IPv6 address
+with one network (such as `0.0.0.0/0`) or with several, or leaves no entry to block.
+After a reload with such a file, the router keeps the previous configuration and the
+previous lists. A start with such a file fails, so replace a list only after you have
+checked the new one.
 
 ### Exempt a client
 

@@ -29,8 +29,8 @@ pub(crate) struct Blocklist {
     pub(crate) networks: NetworkSet,
 }
 
-/// A set of networks, kept as inclusive address ranges in ascending order that do not overlap,
-/// so that a lookup is one binary search.
+/// A set of networks, kept as inclusive address ranges in ascending order that neither overlap
+/// nor adjoin, so that a lookup is one binary search.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct NetworkSet(Vec<(IpAddr, IpAddr)>);
 
@@ -39,11 +39,11 @@ impl NetworkSet {
         let mut ranges: Vec<(IpAddr, IpAddr)> = networks.iter().map(IpNet::range).collect();
         ranges.sort_unstable();
         ranges.dedup_by(|next, kept| {
-            let overlaps = next.0 <= kept.1;
-            if overlaps {
+            let joins = next.0 <= kept.1 || follows(kept.1, next.0);
+            if joins {
                 kept.1 = kept.1.max(next.1);
             }
-            overlaps
+            joins
         });
         Self(ranges)
     }
@@ -59,6 +59,30 @@ impl NetworkSet {
 
     pub(crate) fn range_count(&self) -> usize {
         self.0.len()
+    }
+}
+
+/// Returns true when `next` is the address right after `last`.
+fn follows(last: IpAddr, next: IpAddr) -> bool {
+    match (last, next) {
+        (IpAddr::V4(last), IpAddr::V4(next)) => u32::from(last).checked_add(1) == Some(next.into()),
+        (IpAddr::V6(last), IpAddr::V6(next)) => {
+            u128::from(last).checked_add(1) == Some(next.into())
+        }
+        (IpAddr::V4(_), IpAddr::V6(_)) | (IpAddr::V6(_), IpAddr::V4(_)) => false,
+    }
+}
+
+/// Returns true for a range that holds every IPv4 or every IPv6 address.
+fn covers_every_address((first, last): (IpAddr, IpAddr)) -> bool {
+    match (first, last) {
+        (IpAddr::V4(first), IpAddr::V4(last)) => {
+            u32::from(first) == u32::MIN && u32::from(last) == u32::MAX
+        }
+        (IpAddr::V6(first), IpAddr::V6(last)) => {
+            u128::from(first) == u128::MIN && u128::from(last) == u128::MAX
+        }
+        (IpAddr::V4(_), IpAddr::V6(_)) | (IpAddr::V6(_), IpAddr::V4(_)) => false,
     }
 }
 
@@ -98,7 +122,7 @@ pub(crate) fn names(matched: &[&Blocklist]) -> String {
 ///
 /// Returns [`ConfigError::Invalid`] naming the directive's file and line for a bad name or
 /// parameter, and for a file that cannot be read, is too large, has a line that is not a
-/// network or covers every address, or leaves no network to block.
+/// network, covers every IPv4 or every IPv6 address, or leaves no network to block.
 pub(crate) fn parse_blocklist(directive: &Directive) -> Result<Blocklist, ConfigError> {
     let [name, file, options @ ..] = directive.args.as_slice() else {
         return Err(invalid(
@@ -139,6 +163,13 @@ pub(crate) fn parse_blocklist(directive: &Directive) -> Result<Blocklist, Config
     let path = path_beside(directive, file);
     let networks = read_file(&path)
         .and_then(|text| parse_networks(&text, min_score))
+        .and_then(|networks| {
+            let set = NetworkSet::new(&networks);
+            if set.0.iter().any(|range| covers_every_address(*range)) {
+                return Err("the networks together cover every address".to_owned());
+            }
+            Ok(set)
+        })
         .map_err(|problem| {
             invalid(
                 directive,
@@ -148,7 +179,7 @@ pub(crate) fn parse_blocklist(directive: &Directive) -> Result<Blocklist, Config
     Ok(Blocklist {
         name: name.clone(),
         mode: mode.unwrap_or(Mode::Enforce),
-        networks: NetworkSet::new(&networks),
+        networks,
     })
 }
 
@@ -204,7 +235,7 @@ fn parse_networks(text: &str, min_score: Option<u32>) -> Result<Vec<IpNet>, Stri
         let malformed =
             || format!("line {number} is not an address or a network with an optional score");
         let network = IpNet::parse(address).ok_or_else(malformed)?;
-        if network.covers_every_address() {
+        if covers_every_address(network.range()) {
             return Err(format!("line {number} covers every address"));
         }
         let score = fields
@@ -328,6 +359,40 @@ mod tests {
         assert_eq!(set(&["10.0.0.0/8", "192.0.2.1"]).range_count(), 2);
     }
 
+    #[test]
+    fn adjoining_networks_become_one_range() {
+        assert_eq!(set(&["192.0.2.1", "192.0.2.0"]).range_count(), 1);
+        assert_eq!(set(&["2001:db8::", "2001:db8::1"]).range_count(), 1);
+        assert_eq!(set(&["192.0.2.0", "192.0.2.2"]).range_count(), 2);
+        assert_eq!(set(&["255.255.255.255", "::"]).range_count(), 2);
+    }
+
+    #[rstest]
+    #[case::ipv4_halves("0.0.0.0/1\n128.0.0.0/1\n", true)]
+    #[case::ipv4_halves_in_both_forms("::ffff:0.0.0.0/97\n128.0.0.0/1\n", true)]
+    #[case::ipv6_halves("8000::/1\n::/1\n192.0.2.1\n", true)]
+    #[case::ipv4_without_the_last_quarter("0.0.0.0/1\n128.0.0.0/2\n", false)]
+    #[case::ipv6_without_the_first_half("8000::/1\n", false)]
+    fn a_list_that_adds_up_to_every_address_is_refused(
+        #[case] contents: &str,
+        #[case] refused: bool,
+    ) {
+        let test: String = contents
+            .chars()
+            .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+            .collect();
+        let result = load(&test, contents.as_bytes(), "").map(|_| ());
+        if refused {
+            let error = result.err().unwrap_or_default();
+            assert!(
+                error.contains("the networks together cover every address"),
+                "{error}"
+            );
+        } else {
+            assert_eq!(result, Ok(()));
+        }
+    }
+
     proptest! {
         /// The small address space makes networks overlap often.
         #[test]
@@ -429,6 +494,7 @@ mod tests {
     #[case::third_field("192.0.2.1 3 4\n", None, "line 1 is not")]
     #[case::every_ipv4_address("192.0.2.1\n0.0.0.0/0\n", None, "line 2 covers every address")]
     #[case::every_ipv6_address("::/0 1\n", Some(3), "line 1 covers every address")]
+    #[case::every_mapped_address("::ffff:0:0/96\n", None, "line 1 covers every address")]
     #[case::missing_score("192.0.2.1 3\n192.0.2.2\n", Some(1), "line 2 has no score")]
     #[case::empty("", None, "no address is left")]
     #[case::only_comments("# nothing\n", None, "no address is left")]
