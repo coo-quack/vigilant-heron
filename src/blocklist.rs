@@ -444,11 +444,13 @@ mod tests {
 
     #[test]
     fn the_directive_reads_the_file_beside_the_configuration() -> Result<(), String> {
-        let config = load("defaults", b"192.0.2.1\n", "")?;
-        assert_eq!(
-            config.blocklists,
-            [list("sample", Mode::Enforce, &["192.0.2.1"])]
-        );
+        for (test, parameters) in [("defaults", ""), ("enforce", "mode=enforce")] {
+            let config = load(test, b"192.0.2.1\n", parameters)?;
+            assert_eq!(
+                config.blocklists,
+                [list("sample", Mode::Enforce, &["192.0.2.1"])]
+            );
+        }
         let config = load(
             "options",
             b"192.0.2.1 5\n192.0.2.2 1\n",
