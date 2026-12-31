@@ -41,7 +41,7 @@ allow_attributes_without_reason = "deny"
 
 [package]
 name = "vigilant-heron"
-version = "0.7.1"
+version = "0.7.2"
 description = "Router that checks web requests with typed decision models and blocks, redirects or passes them"
 edition.workspace = true
 rust-version.workspace = true
@@ -61,7 +61,7 @@ http-body = "=1.1.0"
 http-body-util = "=0.1.5"
 hyper = { version = "=1.13.1", features = ["http1", "server", "client"] }
 hyper-rustls = { version = "=0.27.11", default-features = false, features = ["aws-lc-rs", "tls12", "http1", "logging", "native-tokio"] }
-hyper-util = { version = "=0.1.22", features = ["tokio", "server-auto", "client-legacy", "http1"] }
+hyper-util = { version = "=0.1.23", features = ["tokio", "server-auto", "client-legacy", "http1"] }
 percent-encoding = "=2.3.2"
 regex = "=1.13.2"
 rustls = { version = "=0.23.49", default-features = false, features = ["aws-lc-rs", "std", "tls12"] }

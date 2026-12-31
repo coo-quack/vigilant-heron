@@ -2,7 +2,8 @@
 
 The configuration uses nginx syntax. A directive is a name, its arguments and a
 semicolon. A block holds more directives. `#` starts a comment that runs to the
-end of the line, and arguments that contain spaces are quoted with `"` or `'`.
+end of the line, and arguments that contain spaces are [quoted](#quoting) with `"`
+or `'`.
 
 ```nginx
 listen 0.0.0.0:8080;            # a simple directive ends with a semicolon
@@ -26,6 +27,27 @@ where it is allowed and what it does. A context is the top level, the
 `decision` block, a `site` block or a `location` block. A `location` inherits
 from its `site`, and a `site` inherits from the top level, unless a level sets
 the directive itself.
+
+## Quoting
+
+Quote an argument that contains whitespace, `;`, `{`, `}` or a quote, or that starts
+with `#`. `"` and `'` work the same way, and each can hold the other as it is: `"it's"`.
+An empty argument is `""`.
+
+Inside quotes, a backslash is special only in these escapes:
+
+| Written | Read as |
+|---|---|
+| `\"` | `"` |
+| `\'` | `'` |
+| `\\` | one backslash |
+| `\n`, `\t`, `\r` | a newline, a tab, a carriage return |
+
+Any other backslash stays as written, so `\.`, `\d` and `\s` in a regular expression
+need no second backslash: `"^/v\d{1,2}/.*\.php$"`. To match a backslash itself, a regular
+expression needs `\\`, which is written `\\\\` inside quotes.
+
+Outside quotes, a backslash is an ordinary character, so it does not escape a quote.
 
 ## Units
 
