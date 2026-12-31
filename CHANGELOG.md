@@ -1,5 +1,15 @@
 # Changelog
 
+## v0.7.2 (2026-12-31)
+
+This release updates one dependency and the documentation. The router's own code is
+unchanged.
+
+- Changed: the release binaries and the image use hyper-util 0.1.23 (#279), and the image
+  build uses the Rust 1.101.0 base image (#278).
+- Documentation: [Quoting](/configuration#quoting) describes when an argument needs
+  quotes and which escapes work inside them (#280).
+
 ## v0.7.1 (2026-12-29)
 
 This release only updates a development tool. The router's own code and its dependencies
