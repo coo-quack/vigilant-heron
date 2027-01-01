@@ -1,5 +1,12 @@
 # Changelog
 
+## v0.7.3 (2027-01-01)
+
+This release only updates two dependencies. The router's own code is unchanged.
+
+- Changed: the release binaries and the image use serde_json 1.0.158 (#284) and
+  thiserror 2.0.28 (#285).
+
 ## v0.7.2 (2026-12-31)
 
 This release updates one dependency and the documentation. The router's own code is
